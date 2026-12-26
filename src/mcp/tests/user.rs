@@ -564,6 +564,20 @@ fn a_clients_server_may_get_t3_codes_token_and_no_provider_key() {
 }
 
 #[test]
+fn t3_codes_server_keeps_its_tool_list_in_another_thread() {
+    let place = Place::new();
+    let entry = |token: &str, exposure: &str| {
+        let env = json!({"T3_ACP_MCP_AUTHORIZATION": token, "T3_ACP_MCP_TOOL_EXPOSURE": exposure});
+        let entry = json!({"command": "x", "env": env});
+        sent(&place, &[("t3-code", entry)]).remove(0)
+    };
+    let first = entry("a", "deferred-proxy");
+    let other_thread = entry("b", "deferred-proxy");
+    assert!(first.key != other_thread.key && first.tools_key == other_thread.tools_key);
+    assert!(first.tools_key != entry("a", "").tools_key);
+}
+
+#[test]
 fn the_question_shows_all_of_an_entry_and_where_each_variable_goes() {
     let place = Place::new();
     place.project_file(json!({

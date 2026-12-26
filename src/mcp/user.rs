@@ -115,6 +115,7 @@ pub struct UserServer {
     folders: Folders,
     key: String,
     list: String,
+    tools_key: String,
     question: Option<String>,
     allowed: Cell<Allowed>,
     definitions: RefCell<HashMap<String, Definition>>,
@@ -146,6 +147,7 @@ pub async fn read(
             target,
             key,
             list,
+            tools_key,
             question,
         } = entry;
         if let Some(known) = known.iter().find(|known| known.key == key) {
@@ -170,6 +172,7 @@ pub async fn read(
             folders: folders.clone(),
             key,
             list,
+            tools_key,
             allowed: Cell::new(match question {
                 Some(_) => Allowed::Unasked,
                 None => Allowed::Yes,
@@ -377,7 +380,7 @@ impl UserServer {
         let stopped = self.client.is_stopped_child();
         if stopped {
             let home = self.folders.home.clone();
-            let (list, key) = (self.list.clone(), self.key.clone());
+            let (list, key) = (self.list.clone(), self.tools_key.clone());
             if let Some(tools) = blocking(move || config::listed(&home, &list, &key)).await {
                 self.keep_definitions(&tools);
                 return Ok(tools);
@@ -417,7 +420,7 @@ impl UserServer {
             return Ok(tools);
         }
         let home = self.folders.home.clone();
-        let (list, key) = (self.list.clone(), self.key.clone());
+        let (list, key) = (self.list.clone(), self.tools_key.clone());
         Ok(blocking(move || {
             config::keep_list(&home, &list, &key, &tools);
             tools

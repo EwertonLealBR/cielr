@@ -66,6 +66,8 @@ pub struct Entry {
     pub key: String,
     /// The file of its tool list, the same for every `key` the server ever has.
     pub list: String,
+    /// `key` without what T3 Code sets anew for each thread: the tools are the same.
+    pub tools_key: String,
     /// Set for a server of a project's file: what starting it would do.
     pub question: Option<String>,
 }
@@ -379,8 +381,20 @@ fn entry(
         target,
         key: hash(&json!([scope, name, value]).to_string()),
         list: hash(&json!([scope, name]).to_string()),
+        tools_key: hash(&json!([scope, name, without_session(value)]).to_string()),
         question: project.then_some(question),
     })
+}
+
+/// An entry without the address and the token that T3 Code gives its server for one thread.
+fn without_session(entry: &Value) -> Value {
+    let mut entry = entry.clone();
+    if let Some(env) = entry.get_mut("env").and_then(Value::as_object_mut) {
+        env.retain(|name, _| {
+            !["T3_ACP_MCP_ENDPOINT", "T3_ACP_MCP_AUTHORIZATION"].contains(&name.as_str())
+        });
+    }
+    entry
 }
 
 /// The program `command` names: an absolute path, or a bare name to look up on `PATH`. Another
@@ -484,7 +498,7 @@ struct List<'a> {
     tools: Cow<'a, [Tool]>,
 }
 
-/// The tools the stdio server with this list and key listed when it last started.
+/// The tools the stdio server with this list and `tools_key` listed when it last started.
 pub fn listed(home: &Path, list: &str, key: &str) -> Option<Vec<Tool>> {
     let bytes = read_file(&home.join(LISTS).join(list), 2 * MCP_LIST_MAX_BYTES).ok()?;
     let kept: List = serde_json::from_slice(&bytes).ok()?;
