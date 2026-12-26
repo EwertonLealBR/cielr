@@ -107,7 +107,7 @@ pub fn is_withheld(name: &str) -> bool {
     let name = name.to_ascii_uppercase();
     proc::secret_env().any(|secret| secret == name)
         || name == "CIEL_THREAD_ID"
-        || name.starts_with("T3_ACP_MCP_")
+        || proc::is_t3_session_env(&name)
 }
 
 type Answer = Result<Box<RawValue>, RpcError>;

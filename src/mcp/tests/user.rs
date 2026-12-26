@@ -540,6 +540,29 @@ fn a_secret_of_the_file_is_in_no_error_and_ciels_variables_reach_no_server() {
     assert!(!is_withheld("PATH"));
 }
 
+/// The servers `sent` of a client, read as in a new session.
+fn sent(place: &Place, sent: &[(&str, Value)]) -> Vec<Entry> {
+    let sent = sent
+        .iter()
+        .map(|(name, entry)| ((*name).to_owned(), entry.clone()));
+    read(&place.home(), &place.project(), sent.collect(), &|_| None)
+}
+
+#[test]
+fn a_clients_server_may_get_t3_codes_token_and_no_provider_key() {
+    let env = |name: &str| json!({"command": "x", "env": {name: "secret"}});
+    let entries = sent(
+        &Place::new(),
+        &[
+            ("t3-code", env("T3_ACP_MCP_AUTHORIZATION")),
+            ("key", env("OPENAI_API_KEY")),
+            ("thread", env("CIEL_THREAD_ID")),
+        ],
+    );
+    let names: Vec<_> = entries.iter().map(|entry| &*entry.name).collect();
+    assert_eq!(names, ["t3-code"]);
+}
+
 #[test]
 fn the_question_shows_all_of_an_entry_and_where_each_variable_goes() {
     let place = Place::new();

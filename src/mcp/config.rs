@@ -34,6 +34,7 @@ use crate::identity::{HOME_DIR, NAME};
 use crate::limits::{
     MCP_CONFIG_MAX_BYTES, MCP_LIST_MAX_BYTES, MCP_QUESTION_MAX_CHARS, MCP_SERVERS_MAX,
 };
+use crate::proc::is_t3_session_env;
 use crate::project::check_links;
 use crate::prompt::environment::checkout;
 use crate::prompt::repeats::hash;
@@ -290,10 +291,11 @@ fn entry(
             if !fields.env.is_empty() {
                 let _ = write!(question, "\n\nIt sets:\n{}", pairs(&fields.env, "="));
             }
-            // What a client sets there is its own, such as T3 Code's token for its own server.
+            // T3 Code gives its own server the thread's token there.
             let from_client = matches!(scope, Scope::Client { .. });
-            let mut set = fields.env.keys().filter(|_| !from_client);
-            if let Some(name) = set.find(|name| is_withheld(name)) {
+            let takes = |name: &str| from_client && is_t3_session_env(name);
+            let mut set = fields.env.keys();
+            if let Some(name) = set.find(|name| is_withheld(name) && !takes(name)) {
                 return Err(format!("no MCP server gets the variable {name}"));
             }
             let program = variables.expand(command)?;

@@ -73,6 +73,11 @@ pub fn secret_env() -> impl Iterator<Item = &'static str> {
     CLAUDE_SIGN_IN_ENV.into_iter().chain(OTHER_SECRET_ENV)
 }
 
+/// Whether `name` is a variable by which T3 Code, or a Ciel, lets a process act as the thread.
+pub fn is_t3_session_env(name: &str) -> bool {
+    name.to_ascii_uppercase().starts_with("T3_ACP_MCP_")
+}
+
 /// A running child started by [`spawn`]. Its pipes are taken from the public fields.
 ///
 /// Dropping a child that was never reaped by [`Child::wait`] kills its group, so a caller that
