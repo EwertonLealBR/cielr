@@ -47,7 +47,10 @@ impl RequestId {
     /// The id of the request that starts with `start`, when it stands there. An answer to cielR's
     /// own request has none, since its id is one of cielR's.
     pub fn of_cut_request(start: &[u8]) -> Option<RequestId> {
-        struct Members<'f>(&'f mut Option<RequestId>);
+        struct Members<'f> {
+            start: &'f [u8],
+            found: &'f mut Option<RequestId>,
+        }
 
         impl<'de> Visitor<'de> for Members<'_> {
             type Value = ();
@@ -60,14 +63,18 @@ impl RequestId {
                 let (mut id, mut request) = (None, false);
                 while let Some(name) = members.next_key::<Cow<'de, str>>()? {
                     request |= matches!(&*name, "method" | "params");
-                    // Only with a member after it, or the cut may have shortened a number.
+                    if name == "id" {
+                        let json = members.next_value::<&'de RawValue>()?.get();
+                        // The cut may have shortened a number that ends where `start` does.
+                        let is_whole = json.starts_with('"')
+                            || json.as_bytes().as_ptr_range().end != self.start.as_ptr_range().end;
+                        id = serde_json::from_str(json).ok().filter(|_| is_whole);
+                    }
                     if request && id.is_some() {
-                        *self.0 = id;
+                        *self.found = id;
                         return Ok(());
                     }
-                    if name == "id" {
-                        id = members.next_value()?;
-                    } else {
+                    if name != "id" {
                         members.next_value::<IgnoredAny>()?;
                     }
                 }
@@ -75,10 +82,14 @@ impl RequestId {
             }
         }
 
-        let mut id = None;
-        // It always fails, at the latest where the line was cut.
-        let _ = serde_json::Deserializer::from_slice(start).deserialize_map(Members(&mut id));
-        id
+        let mut found = None;
+        let members = Members {
+            start,
+            found: &mut found,
+        };
+        // Without an id it fails, at the latest where the line was cut.
+        let _ = serde_json::Deserializer::from_slice(start).deserialize_map(members);
+        found
     }
 }
 
@@ -244,6 +255,10 @@ mod tests {
             ),
             (r#"{"method":"session/prompt","id":7,"params":{"#, "7"),
             (r#"{"id":7,"jsonrpc":"2.0","params":{"prompt":"#, "7"),
+            (r#"{"method":"session/prompt","id":7,"par"#, "7"),
+            (r#"{"method":"session/prompt","id":7,"#, "7"),
+            (r#"{"method":"session/prompt","id":7 "#, "7"),
+            (r#"{"params":{},"id":"7""#, "\"7\""),
         ];
         for (start, id) in found {
             let read = RequestId::of_cut_request(start.as_bytes()).map(|id| id.to_string());
@@ -253,6 +268,10 @@ mod tests {
             // The id may go on where the line was cut.
             r#"{"jsonrpc":"2.0","method":"session/prompt","id":7"#,
             r#"{"jsonrpc":"2.0","method":"session/prompt","id":"7"#,
+            r#"{"method":"session/prompt","id": -"#,
+            // Nothing says yet that it is a request.
+            r#"{"id":7,"meth"#,
+            r#"{"id":7,"res"#,
             // The id of something else.
             r#"{"jsonrpc":"2.0","method":"session/prompt","params":{"id":7,"method":"a","#,
             // An answer to cielR's request 7.
