@@ -492,7 +492,7 @@ impl<E: Engine + 'static> Agent<E> {
         }
     }
 
-    /// Answers `session/new` or `session/fork` with the session, then sends its commands.
+    /// Answers `session/new` or `session/fork` with the session, then sends its commands and usage.
     fn answer_new(&self, request: RequestId, session: &Session<E::Thread>) {
         let answer = NewSessionResponse {
             session_id: SessionId(session.id().into()),
@@ -500,6 +500,7 @@ impl<E: Engine + 'static> Agent<E> {
         };
         self.peer.answer(request, answer);
         session.send_commands();
+        session.send_usage();
     }
 
     /// Closes session `id` and deletes its header-only log, unless it had a prompt meanwhile.
@@ -607,6 +608,7 @@ impl<E: Engine + 'static> Agent<E> {
         let config_options = session.config_options();
         (self.peer).answer(request, ConfigOptionsResponse { config_options });
         session.send_commands();
+        session.send_usage();
     }
 
     /// The session of thread `id`, which this opens unless it `was_open`. The caller reserved `id`.
