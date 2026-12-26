@@ -14,6 +14,38 @@ What was tried to make cielR cost less than release 0.1.0 (commit 61688f2), and 
 
 ## Attempts
 
+### 4. MERGED: fewer trips to the disk and the thread pool, a start without the certificate folder, and less code in every thread, #165, #176, #196 and #197 (daed2b29)
+
+It holds 2 stacks that were meant as 2 steps, S6 (#165: #147, #148, #149, #153, #154, #155, #156, #159, #160, #162, #163, #171) and S7 (#176: #152, #166, #167, #168, #169, #172, #175, #180, #189, #190, #193 and rests of the first). Main has 1 commit for each topic, and their messages say what each one does.
+
+**Exam of daed2b29:** all limits kept, correctness same, 18 of 18 lifecycle checks (0.1.0 loses 1, the first answer to a steering prompt), 5 rounds, 7 of 195 measurements repeated. Memory **2.43x** (2.41 to 2.44, each of 5 open threads 2.102 to 0.865 MiB; 1 thread alone 8.15 to 2.58, 3.16x), speed **1.52x** (1.50 to 1.55, CPU over all work 2,998 to 1,974 ms; a replayed turn 46.4 to 29.2 ms, 1.78x; start 2.15x; resume 1.96x). sha256 b7e3b0af, seed 526f4d8a, ledger lines 100 and 101.
+
+**The examiner rejected it, and it merged on Fable's word, to whom Ash had given the question of `process.rs`.** The brief asks for a reading that finds nothing, so this departs from its letter. The reading found the 9 lines of `claude_code/process.rs` (below) and 4 weak spots, which Fable compared with main: the prefix is read back under the log's lock without a deadline, right after the same job wrote it (in practice as on main, which writes there without one), a status refresh waits up to 5 s past its 50 s to save a replaced sign-in (main lost the sign-in), a child whose setup fails is killed without its group (main did not kill it at all), and the id of a request that is too long is lost in 1 rare cut (main never gives it). #198 repairs all 4. The exam also cannot show what the new reads of the log cost on a cold disk, because its files are in memory.
+
+Judge (thinkpad2): REVIEW, memory 18.2 to 15.8 (-13.0%), CPU 261.9 to 226.2 ms (-13.5%), `initialize` 5.54 to 2.46 ms, new session 1.36 to 1.20 MiB, long thread loaded 3.19 to 2.66, its peak while it sends 3.63 to 3.06, the other times level.
+
+Comparisons with main (the whole table is on `climb/notes-5x`): `differ` 2,040 sessions, 718 differ, from 12 causes, all on purpose or by chance. The largest are that no empty folder for tool output is made with every thread (368 sessions) and that the error of a connection says why it failed (158). `cuts.py` on `climb/lab` breaks the answer at 17 places in up to 6 ways on 3 routes, 780 sessions: once an item of the answer began, cielR sends as many requests as main in every one. `climb/paths.py` (random paths and links) 500 sessions, 2 differ in the words of 1 error on a read-only mount. The checking heap: 0 reports.
+
+The memory of a thread as Ciel opens it, in MiB, main and this step's code before the last repairs, both with their own list: empty 1.17 and 1.14, first answer 2.99 and 2.85, after a coding turn 3.76 and 3.24, after 5 tools 3.31 and 3.04, long and reopened 1.79 and 1.61, long after 2 turns 3.39 and 3.20. The recorder plays each start 3 times now, because a function that only some starts run had cost the empty thread 64 KiB by chance.
+
+**Why it took 10 runs of the judge and 3 exams:**
+
+- The first exam (3bd9e23c, S6 alone) kept all limits with 2.37x and 1.50x, and its reading rejected 3 changes: repairs that only the Claude route has, `run --print` without a sync, and a proxy's 407 without a retry. 2 readers with the rules in hand then took out about 15 more changes from S6 and S7 before the next exam, such as a shorter wait for a lock after a stop. They are branches named `climb/later-*`, and each needs Ash's word or a measurement of its own.
+- The second exam (c35b7fff, S6 and S7, seeds 27404d8c and afda6e5a, ledger lines 96 to 99) had the best numbers, memory 2.43x (2.42 to 2.44) and speed 1.49x (1.47 to 1.55) with all limits kept, and rejected it for 2 reasons. 2 of 18 lifecycle checks failed, because cielR asked the model again after a break inside an answer (#178). And 4 files that only the Claude route runs had changed, because shared types forced it. The reader of the repair then found that #152 would have failed the same check in its second half, a break inside the arguments of a call. So: read `own/lifecycle.py` for every change of behaviour before an exam, and count a changed line in a Claude-only file as a rejection, whatever the reason.
+- 1 exception is left, 9 lines of `claude_code/process.rs` that use std's `Command` in place of tokio's, since tokio's drivers for signals and children are gone on Linux (24 to 28 KiB in each thread). Ash gave the decision to Fable, who allowed it after reading `src/proc.rs`, with 1 condition: play the program that ships with the real Claude Code. The tests cannot show it, because tokio's `process` feature is a dev-dependency and so is in every test build. It did, in 15 situations with 20 rounds each and with `pidfd_open` allowed and refused in 2 ways: the same answers and exits as main in all 900 (`climb/claude-shipped`).
+- None of the judge's 4 REJECTs came from the numbers. 2 were failed tests: 1 did not know that the judge moves `CIELR_HOME`, and 1 had raced since it was written (24 of 480 plays under load on main, 32 on S6). The other 2 followed from these, because the judge never judges the same program twice and only a test had been repaired. So S6 (4ad255cd: memory -7.4%, CPU -4.1%) could not merge alone, and a test that fails 1 time in 15 on a busy machine blocks a program for good. Before a judge: play the tests alone and 3 at once, and count which tests failed in CI in the last days.
+- 1 run gave no verdict because something else ran on the machine, and 2 were stopped before a verdict when a fault turned up elsewhere. An exam of 4ad255cd was started by mistake after its REJECT and cancelled before it measured anything.
+
+What changed on purpose, so a later comparison with 0.1.0 shows it:
+
+- Text and thinking that arrived together reach the client as 1 update of up to 256 bytes (#148).
+- cielR asks the model again after a 408 and every 5xx (#152). After a refused certificate it reads the certificate folder and connects once more (#175).
+- When the sync of a turn's only answer fails, the prompt fails with `kept: false`, and with `true` on 0.1.0 (#172).
+- `bash` makes a file for its output only when its result is cut, so a disk that takes no new file no longer stops a command (#154).
+- `/compact` with a second block of text goes to the model as a prompt (#160). An answer of someone else leaves the question about a project's server open (#160). MCP tools are listed again after a stop (#153).
+
+Not measured: the first compaction and the first review of a thread now read the prompt and the hashes of files from the log (#162, #154). Cold small calls cost more than in 0.1.0, 0.06 to 0.6 ms, because the history comes from the log.
+
 ### 3. MERGED: the constants an open thread reads lie next to each other, and guards for the log, #144 (3f7ac828, rebased as ff20c7c9, main 83733b3e)
 
 It holds the 5 commits of #145: a line that something else added or half cut off no longer loses the thread, and a write never lands behind a gap.
