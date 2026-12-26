@@ -272,13 +272,9 @@ pub struct Activation<T> {
     pub models: Models,
 }
 
-/// How full the context of `thread` is, for a client that opens it. 0 is unknown, also for Ciel, which
-/// does not get it.
-pub async fn context_size(thread: &impl Thread, ciel: bool) -> u64 {
-    match ciel {
-        true => 0,
-        false => (timeout(CONTEXT_SIZE_WAIT, thread.context_size()).await).unwrap_or(0),
-    }
+/// How full the context of `thread` is, for a client other than Ciel that opens it. 0 is unknown.
+pub async fn context_size(thread: &impl Thread) -> u64 {
+    (timeout(CONTEXT_SIZE_WAIT, thread.context_size()).await).unwrap_or(0)
 }
 
 /// Makes `models` offer the model of `thread`, whose level that model may not offer any more.
@@ -364,16 +360,8 @@ impl<T: Thread + 'static> Session<T> {
         );
     }
 
-    /// `context_size` of its thread.
-    pub async fn context_size(&self) -> u64 {
-        context_size(&self.thread, self.peer.client.get().ciel).await
-    }
-
-    /// Sends a `context_size`, once cielR knows it and the model's window.
+    /// Sends a `context_size` that is not 0, once cielR knows the model's window.
     pub fn send_usage(&self, used: u64) {
-        if used == 0 {
-            return;
-        }
         let models = self.models.borrow();
         let model = models.get(&self.thread.settings().model);
         if let Some(size) = model.and_then(|model| model.context_window) {
@@ -434,15 +422,21 @@ impl<T: Thread + 'static> Session<T> {
 
     /// The mode option as ACP's session modes, for another client than Ciel.
     pub fn modes(&self) -> Option<SessionModes> {
+        (!self.peer.client.get().ciel).then(|| self.session_modes())
+    }
+
+    /// Never part of its caller, so that a thread of Ciel holds none of it in memory.
+    #[inline(never)]
+    fn session_modes(&self) -> SessionModes {
         let mode = |mode: Mode| SessionMode {
             id: mode.id().to_owned(),
             name: mode.label().to_owned(),
             description: mode.description().to_owned(),
         };
-        (!self.peer.client.get().ciel).then(|| SessionModes {
+        SessionModes {
             current_mode_id: self.mode.get().id().to_owned(),
             available_modes: Mode::ALL.into_iter().map(mode).collect(),
-        })
+        }
     }
 
     pub fn mode(&self) -> Mode {
@@ -450,11 +444,9 @@ impl<T: Thread + 'static> Session<T> {
     }
 
     /// Tells another client than Ciel of a mode it set, in the way it did not use: a client may
-    /// show both.
+    /// show both. Never part of its caller, so that a thread of Ciel holds none of it in memory.
+    #[inline(never)]
     pub fn send_mode(&self, by_set_mode: bool) {
-        if self.peer.client.get().ciel {
-            return;
-        }
         let update = if by_set_mode {
             SessionUpdate::ConfigOptionUpdate {
                 config_options: self.config_options(),
@@ -652,7 +644,7 @@ impl<T: Thread + 'static> Session<T> {
         let view = View::new(false);
         let sink = TurnSink::new(self, &view, false);
         let logged = self.thread.replay(&sink).await?;
-        Ok(match self.context_size().await {
+        Ok(match context_size(&self.thread).await {
             // Another process has gone on with the thread since this one read it.
             0 => logged,
             used => used,

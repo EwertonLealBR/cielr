@@ -10,7 +10,7 @@
 //! exits. Without such a refresh it is gone within 1 s.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -70,7 +70,7 @@ pub struct Agent<E: Engine> {
     sessions: RefCell<HashMap<String, Rc<Session<E::Thread>>>>,
     /// The threads that a load, a resume or a delete opens or deletes now. Another one of the same
     /// thread waits.
-    reserved: RefCell<HashSet<String>>,
+    reserved: RefCell<Vec<String>>,
     /// Signalled when one of them is free again.
     freed: Notify,
     /// Each load from its request on. An ended one stays until the next.
@@ -358,7 +358,7 @@ impl<E: Engine + 'static> Agent<E> {
         if let Err(error) = session.set_option(option, value) {
             return self.peer.fail(Some(id), error);
         }
-        let mode_changed = session.mode() != before;
+        let tell_mode = !self.peer.client.get().ciel && session.mode() != before;
         let agent = self.clone();
         let answer = move |session: &Session<E::Thread>| {
             if by_set_mode {
@@ -370,7 +370,7 @@ impl<E: Engine + 'static> Agent<E> {
                 };
                 agent.peer.answer(id, answer);
             }
-            if mode_changed {
+            if tell_mode {
                 session.send_mode(by_set_mode);
             }
         };
@@ -513,7 +513,10 @@ impl<E: Engine + 'static> Agent<E> {
                 }
                 thread.set_mcp_servers(mcp_servers(fork.mcp_servers, from_ciel));
                 // Before the session is open, so that nothing about it comes ahead of the answer.
-                let used = context_size(&thread, from_ciel).await;
+                let used = match from_ciel {
+                    true => 0,
+                    false => context_size(&thread).await,
+                };
                 let session = self.open(thread, route);
                 self.answer_new(request, &session, used);
             }
@@ -539,7 +542,9 @@ impl<E: Engine + 'static> Agent<E> {
         };
         self.peer.answer(request, answer);
         session.send_commands();
-        session.send_usage(used);
+        if used > 0 {
+            session.send_usage(used);
+        }
     }
 
     /// Closes session `id` and deletes its header-only log, unless it had a prompt meanwhile.
@@ -567,7 +572,10 @@ impl<E: Engine + 'static> Agent<E> {
             let _reserved = self.reserve(&id.0).await;
             let (session, was_open) = self.activate(&id.0).await?;
             session.activated(was_open, servers);
-            let used = session.context_size().await;
+            let used = match self.peer.client.get().ciel {
+                true => 0,
+                false => context_size(&session.thread).await,
+            };
             Ok((session, used))
         };
         match activated.await {
@@ -635,9 +643,10 @@ impl<E: Engine + 'static> Agent<E> {
 
     /// Keeps every other load, resume and delete of thread `id` waiting until the answer is dropped.
     async fn reserve(&self, id: &str) -> Reserved<'_, E> {
-        while !self.reserved.borrow_mut().insert(id.to_owned()) {
+        while self.reserved.borrow().iter().any(|reserved| reserved == id) {
             self.freed.notified().await;
         }
+        self.reserved.borrow_mut().push(id.to_owned());
         Reserved {
             agent: self,
             id: id.to_owned(),
@@ -651,7 +660,9 @@ impl<E: Engine + 'static> Agent<E> {
         };
         self.peer.answer(request, answer);
         session.send_commands();
-        session.send_usage(used);
+        if used > 0 {
+            session.send_usage(used);
+        }
     }
 
     /// The session of thread `id`, which this opens unless it `was_open`. The caller reserved `id`.
@@ -842,7 +853,7 @@ struct Reserved<'a, E: Engine> {
 
 impl<E: Engine> Drop for Reserved<'_, E> {
     fn drop(&mut self) {
-        self.agent.reserved.borrow_mut().remove(&self.id);
+        (self.agent.reserved.borrow_mut()).retain(|reserved| *reserved != self.id);
         self.agent.freed.notify_waiters();
     }
 }
@@ -964,25 +975,31 @@ fn fallback_settings(models: &Models) -> Settings {
 
 /// The servers of an activation. One of another kind is left out, which stderr says.
 fn mcp_servers(servers: Vec<McpServer>, from_ciel: bool) -> Servers {
-    let pairs = |pairs: Vec<NamedValue>| pairs.into_iter().map(|pair| (pair.name, pair.value));
-    if from_ciel {
-        let http = servers.into_iter().filter_map(|server| match server {
-            McpServer::Http(HttpMcpServer {
-                name, url, headers, ..
-            }) => Some(HttpServer {
-                name,
-                url,
-                headers: pairs(headers).collect(),
-            }),
-            McpServer::Stdio(StdioMcpServer { name, .. }) | McpServer::Other { name, .. } => {
-                eprintln!(
-                    "{NAME}: ignoring MCP server {name}: cielR takes only HTTP servers from Ciel"
-                );
-                None
-            }
-        });
-        return Servers::Ciel(http.collect());
+    if !from_ciel {
+        return client_servers(servers);
     }
+    let http = servers.into_iter().filter_map(|server| match server {
+        McpServer::Http(HttpMcpServer {
+            name, url, headers, ..
+        }) => Some(HttpServer {
+            name,
+            url,
+            headers: pairs(headers).collect(),
+        }),
+        McpServer::Stdio(StdioMcpServer { name, .. }) | McpServer::Other { name, .. } => {
+            eprintln!(
+                "{NAME}: ignoring MCP server {name}: cielR takes only HTTP servers from Ciel"
+            );
+            None
+        }
+    });
+    Servers::Ciel(http.collect())
+}
+
+/// `mcp_servers` for another client than Ciel. Never part of its caller, so that a thread of Ciel
+/// holds none of it in memory.
+#[inline(never)]
+fn client_servers(servers: Vec<McpServer>) -> Servers {
     let entries = servers.into_iter().filter_map(|server| match server {
         McpServer::Http(HttpMcpServer {
             name, url, headers, ..
@@ -1008,6 +1025,10 @@ fn mcp_servers(servers: Vec<McpServer>, from_ciel: bool) -> Servers {
         }
     });
     Servers::Client(entries.collect())
+}
+
+fn pairs(pairs: Vec<NamedValue>) -> impl Iterator<Item = (String, String)> {
+    pairs.into_iter().map(|pair| (pair.name, pair.value))
 }
 
 fn empty_params() -> &'static RawValue {

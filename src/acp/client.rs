@@ -302,15 +302,21 @@ impl<'de> Deserialize<'de> for McpServer {
             name: String,
         }
 
+        // Ciel sends none of these, so its threads do not hold their parsers.
+        #[inline(never)]
+        fn not_http(value: serde_json::Value) -> serde_json::Result<McpServer> {
+            match value.get("type").and_then(|kind| kind.as_str()) {
+                None | Some("stdio") => serde_json::from_value(value).map(McpServer::Stdio),
+                Some(_) => serde_json::from_value(value)
+                    .map(|Other { kind, name }| McpServer::Other { kind, name }),
+            }
+        }
+
         // Activations are rare, so reading the entry twice through a `Value` costs nothing.
         let value = serde_json::Value::deserialize(deserializer)?;
-        let kind = value.get("type").and_then(|kind| kind.as_str());
-        match kind {
+        match value.get("type").and_then(|kind| kind.as_str()) {
             Some("http") => serde_json::from_value(value).map(Self::Http),
-            None | Some("stdio") => serde_json::from_value(value).map(Self::Stdio),
-            Some(_) => {
-                serde_json::from_value(value).map(|Other { kind, name }| Self::Other { kind, name })
-            }
+            _ => not_http(value),
         }
         .map_err(D::Error::custom)
     }

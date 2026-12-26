@@ -236,11 +236,23 @@ impl Toolbox {
     /// Takes the servers of an activation. When a client other than Ciel sends others than before, the
     /// next `connect` reads the user's files again too.
     pub fn activate(&self, servers: Servers) {
-        let (own, sent) = match servers {
-            Servers::Ciel(servers) => (servers, Vec::new()),
-            Servers::Client(sent) => (Vec::new(), sent),
-        };
-        self.set_servers(own);
+        match servers {
+            Servers::Ciel(servers) => {
+                if !self.sent.borrow().is_empty() {
+                    self.set_sent(Vec::new());
+                }
+                self.set_servers(servers);
+            }
+            Servers::Client(sent) => {
+                self.set_servers(Vec::new());
+                self.set_sent(sent);
+            }
+        }
+    }
+
+    /// Never part of its caller, so that a thread of Ciel holds none of it in memory.
+    #[inline(never)]
+    fn set_sent(&self, sent: Vec<(String, Value)>) {
         if *self.sent.borrow() != sent {
             self.sent.replace(sent);
             self.changes.update(|count| count + 1);
