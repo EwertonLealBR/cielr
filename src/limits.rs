@@ -289,7 +289,8 @@ pub const MODELS_ANSWER_MAX_BYTES: usize = 4 * MIB;
 
 /// A whole `cielr status --refresh`, from its start to its cache write, including the wait for
 /// another refresh's lock, a token refresh and the model list. Past it the refresh fails and
-/// keeps the cache it had. Below Ciel's 60 s limit on the command, with room for the write.
+/// keeps the cache it had. With `STATUS_TOKEN_SAVE_WAIT` after it that is 55 s, below Ciel's 60 s
+/// limit on the command.
 pub const STATUS_REFRESH_DEADLINE: Duration = Duration::from_secs(50);
 
 /// How long a status refresh past its deadline still waits until a token refresh saved its tokens.

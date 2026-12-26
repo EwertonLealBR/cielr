@@ -5,9 +5,9 @@
 //!   process and calls no network, so it answers within 50 ms. With no usable cache the state
 //!   is `uninitialized`.
 //! - `refresh` rebuilds the cache, under a lock file, so 2 refreshes at once do the work once,
-//!   and within `STATUS_REFRESH_DEADLINE`, so it ends before Ciel's 60 s limit. Each route's
-//!   builder fills it: `chatgpt::build` reads the sign-in and the model list, `key::build` does
-//!   the same for a key route, and `claude::build` asks Claude Code.
+//!   and within `STATUS_REFRESH_DEADLINE` and `STATUS_TOKEN_SAVE_WAIT`, so it ends before Ciel's
+//!   60 s limit. Each route's builder fills it: `chatgpt::build` reads the sign-in and the model
+//!   list, `key::build` does the same for a key route, and `claude::build` asks Claude Code.
 //! - `refresh_changed` does the same after a sign-in or sign-out, and never reuses a cache.
 //! - `update` changes the cache from a running thread on the Claude route.
 //! - `read` and `Cache::model` are how the engine finds a model's effort levels, context
@@ -349,7 +349,8 @@ fn has_same_fields(bytes: &[u8], models: &[ModelInfo]) -> bool {
     matches!((rows, serde_json::to_value(models)), (Ok(rows), Ok(models)) if rows == models)
 }
 
-/// Rebuilds the cache of `route` and returns it, within `STATUS_REFRESH_DEADLINE`. Waits for a
+/// Rebuilds the cache of `route` and returns it, within `STATUS_REFRESH_DEADLINE`. Past that it
+/// still waits up to `STATUS_TOKEN_SAVE_WAIT` for a token on its way. Waits for a
 /// refresh another process runs, and then reuses its cache. On a failure that says nothing
 /// about the route's state, such as a model list that could not be read or a refresh past the
 /// deadline, it keeps the cache it had and returns the message. A route with no builder fails
