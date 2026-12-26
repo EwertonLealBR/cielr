@@ -2,6 +2,15 @@
 
 What was tried to make cielR cost less than release 0.1.0 (commit 61688f2), and what came of it. The newest entry is on top. "Judge" is `scripts/judge.sh`, "exam" is the benchmark in `cielr-bench`, and "lab" is the climb's own quick measurement (branch `climb/lab`), which decides nothing.
 
+## Where it ended
+
+The climb ran from 24 to 26 December and ended at 4 merged steps. Against 0.1.0, with the main of step 4 (daed2b29): memory **2.43x**, speed **1.52x**, 1 thread alone 3.16x, an empty thread 5.7 to 1.1 MiB, a long one 10.3 to 3.3 MiB, the answer to a resume 8.6 to 2.0 ms. The target of 10x was not reached. For CPU it cannot be, see the floor below. What holds each number back now:
+
+- **Memory:** each of 5 open threads shares the binary with the others, so its own memory counts most, 0.87 MiB in all. Half of what 1 thread alone holds after a turn is program code that the turn runs.
+- **Speed:** the CPU of all the work, 1,974 ms. The largest part is encrypting and sending 346 MB.
+
+3 features and the 4 repairs from the last exam followed with #198 (8129e326) by `judge.sh --check`. A thread holds the same code when it is opened, and between 0.05 MiB less and 0.08 more in the other states. No exam has measured that version. Support for more ACP clients (#186) and the WebSocket route (#161) are open pull requests, and the ideas left over are in #199.
+
 ## What we know about the floor
 
 - **CPU.** The exam's scripted work sends 346 MB and streams about 6,000 pieces at a real model's pace. A bare client needs at least 219 ms for the bodies and 246 to 456 ms for the pieces on the exam's machine. So 294 ms, 10x less than the release's 2,935, cannot be reached. Most of a paced piece's cost is the processor waking up at a low clock.
