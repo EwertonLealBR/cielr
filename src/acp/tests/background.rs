@@ -43,7 +43,7 @@ pub(super) fn wait_for(name: &str) -> String {
 }
 
 /// A command that waits for `holds/<name>`, then prints `<name>`.
-fn held(name: &str) -> Value {
+pub(super) fn held(name: &str) -> Value {
     background(&format!("{}; echo {name}", wait_for(name)))
 }
 

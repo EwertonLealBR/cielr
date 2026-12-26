@@ -828,6 +828,9 @@ impl<E: Engine + 'static> Agent<E> {
     }
 
     fn open(self: &Rc<Self>, thread: E::Thread, route: RouteRead) -> Rc<Session<E::Thread>> {
+        if self.peer.client.get().t3_code {
+            thread.never_wake();
+        }
         let session = Rc::new(Session::new(Activation {
             peer: self.peer.clone(),
             thread,

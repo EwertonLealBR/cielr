@@ -1254,6 +1254,10 @@ impl<T: Thread + 'static> Sink for TurnSink<'_, T> {
                 session.update(view, SessionUpdate::ToolCallUpdate(started));
             }
             Event::BackgroundExited(exit) => {
+                if session.peer.client.get().t3_code {
+                    let call = cards::background_again(exit);
+                    session.update(view, SessionUpdate::ToolCall(call));
+                }
                 let exited = cards::background_exited(exit, session.fences_output());
                 session.update(view, SessionUpdate::ToolCallUpdate(exited));
             }

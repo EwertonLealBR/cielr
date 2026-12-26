@@ -1018,6 +1018,10 @@ impl Thread for ClaudeThread {
         self.0.turn(Work::Compact(instructions), sink).await
     }
 
+    fn never_wake(&self) {
+        self.0.context.commands.wait_for_user();
+    }
+
     async fn wake_due(&self) {
         let inner = &self.0;
         // A log that takes no more lines fails the wake.

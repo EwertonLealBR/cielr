@@ -196,6 +196,22 @@ fn output_text(text: &str, fenced: bool) -> Cow<'_, str> {
     Cow::Owned(format!("{fence}\n{text}{end}{fence}"))
 }
 
+/// The call that started the background command of `exit`, for a client that knows a call only in the
+/// turn it began in.
+pub fn background_again(exit: &Exit) -> ToolCall<'_> {
+    let input = serde_json::json!({"command": exit.command, "background": true});
+    ToolCall {
+        tool_call_id: ToolCallId(Cow::Borrowed(&exit.call_id)),
+        title: Cow::Borrowed(&exit.command),
+        name: Some("bash".into()),
+        kind: ToolKind::Execute,
+        status: ToolCallStatus::Pending,
+        locations: Vec::new(),
+        raw_input: Cow::Owned(to_raw_value(&input).expect("a string always serializes")),
+        content: Vec::new(),
+    }
+}
+
 /// The `tool_call_update` that ends the call of a background command. `fenced` as in `output_text`.
 pub fn background_exited(exit: &Exit, fenced: bool) -> ToolCallUpdate<'_> {
     let (reason, completed) = match exit.reason {

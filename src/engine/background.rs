@@ -297,7 +297,9 @@ pub async fn wake_due(
             // At once, so a kill during the wait loses no exit.
             log_exits().await;
         }
-        let due = waking().map(|ended| wakes.due(ended));
+        let due = waking()
+            .filter(|_| !commands.waits_for_user())
+            .map(|ended| wakes.due(ended));
         if due.is_some_and(|due| due <= Instant::now()) {
             return;
         }

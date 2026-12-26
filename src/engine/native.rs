@@ -1276,6 +1276,10 @@ impl<C: Credentials> Thread for NativeThread<C> {
         }));
     }
 
+    fn never_wake(&self) {
+        self.context.commands.wait_for_user();
+    }
+
     async fn wake_due(&self) {
         // A log that takes no more lines fails the wake.
         let log_exits = async || drop(self.log_exits().await);

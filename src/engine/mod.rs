@@ -186,6 +186,9 @@ pub trait Thread {
     /// Claude Code.
     fn prewarm(&self);
 
+    /// The client drops a turn no prompt started: `wake_due` never completes from here on.
+    fn never_wake(&self);
+
     /// Completes once an idle thread should wake: a background command ended by itself
     /// `limits::BACKGROUND_WAKE_WAIT` ago, no turn runs, no turn since told the model, and the
     /// last wake began long enough ago (`limits::BACKGROUND_WAKE_GAP_MAX`). An exit wakes at

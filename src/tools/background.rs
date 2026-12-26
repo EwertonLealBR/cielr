@@ -21,6 +21,7 @@
 use std::collections::VecDeque;
 use std::future::pending;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -63,6 +64,7 @@ struct Shared {
     changed: Notify,
     /// The foreground commands that left processes running, each with its process group.
     left: Mutex<Vec<(u32, String)>>,
+    waits_for_user: AtomicBool,
 }
 
 #[derive(Debug)]
@@ -161,8 +163,15 @@ impl Commands {
         };
         let task_id = new_task_id();
         let (written, stop) = (Arc::default(), CancelSignal::default());
+        let notice = match self.waits_for_user() {
+            false => "You get a notice when it ends.",
+            true => {
+                "It starts no turn when it ends: after your answer you hear of its end only with the \
+                 user's next message. So run what you need the result of in the foreground."
+            }
+        };
         let mut text = format!(
-            "Started background command {task_id}. You get a notice when it ends. Its output goes to {}",
+            "Started background command {task_id}. {notice} Its output goes to {}",
             path.display()
         );
         if let Some(timeout) = timeout {
@@ -453,6 +462,15 @@ impl Commands {
                 .map(|ended| ended.at)
                 .min()
         })
+    }
+
+    /// No exit ever starts a turn: the model hears of it with the user's next message.
+    pub fn wait_for_user(&self) {
+        self.0.waits_for_user.store(true, Ordering::Relaxed);
+    }
+
+    pub fn waits_for_user(&self) -> bool {
+        self.0.waits_for_user.load(Ordering::Relaxed)
     }
 
     /// No exit so far wakes the thread any more. The next turn tells of them.

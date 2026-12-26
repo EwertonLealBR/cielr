@@ -1,7 +1,7 @@
 //! T3 Code, which has the name today's Ciel sends (`InitializeRequest::client`). `OPENING` is its
 //! own `initialize` of a thread, as T3 Code 67a7cddf (2026-12-26) sent it.
 
-use super::background::limit_reply;
+use super::background::{exited, held, limit_reply, stays_quiet, wait_for_exits};
 use super::others::printed;
 use super::*;
 use crate::acp::client::InitializeRequest;
@@ -100,5 +100,38 @@ fn its_own_tools_work_with_the_token_it_sets_and_ask_like_any_others() {
             "{lines:?}"
         );
         acp.end().await;
+    });
+}
+
+#[test]
+fn a_command_that_ends_between_turns_waits_for_the_next_message() {
+    let scratch = Scratch::new();
+    scratch.fifo("holds/build");
+    run(LIMIT, async {
+        let replies = vec![
+            calls_reply(0, json!([held("build")])),
+            text_reply("It runs."),
+            text_reply("It is done."),
+        ];
+        let server = FakeServer::start(replies).await;
+        let mut acp = Acp::start(&scratch, &server).await;
+        let session = thread(&mut acp, &scratch, json!([]), "full").await;
+        acp.prompt(3, &session, "Build it.").await;
+        scratch.release("holds/build").await;
+        wait_for_exits(&scratch, &session, 1).await;
+        stays_quiet(&mut acp).await;
+
+        acp.send(&[prompt_request(4, &session, "Is it done?")])
+            .await;
+        let lines = acp.lines_until(|line| line["id"] == 4).await;
+        let card = &lines[0]["params"]["update"];
+        assert_eq!(card["sessionUpdate"], "tool_call");
+        assert_eq!(card["title"], card["rawInput"]["command"]);
+        assert!(exited(&lines[1]), "{lines:?}");
+        acp.end().await;
+        let bodies = model_bodies(&server);
+        assert_eq!(bodies.len(), 3);
+        assert!(bodies[1].contains("only with the user's next message"));
+        assert!(bodies[2].contains("exited with code 0"), "{}", bodies[2]);
     });
 }
