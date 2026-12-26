@@ -28,8 +28,11 @@ use super::agent::PermissionOptionKind;
 use super::common::{CielrMeta, ContentBlock, Empty, SessionId, TurnId};
 use crate::limits::ACP_IMAGES_CUT_FROM_BYTES;
 
-/// The name Ciel gives itself in `initialize`.
-const CIEL_CLIENT: &str = "t3-code";
+/// The name of Ciel in `initialize`.
+const CIEL: &str = "ciel";
+
+/// The name of T3 Code, and of a Ciel that does not send its own yet.
+const T3_CODE: &str = "t3-code";
 
 /// A request from the client, read by its method with `parse`.
 #[cfg_attr(test, derive(Serialize))]
@@ -138,6 +141,8 @@ pub struct Client {
     /// Ciel. It decides only what "What only Ciel gets" in the contract lists. Everything else
     /// goes by what the client offers.
     pub ciel: bool,
+    /// T3 Code. It decides only what "T3 Code" in the contract lists.
+    pub t3_code: bool,
     /// cielR may ask questions with `elicitation/create`.
     pub forms: bool,
     /// cielR may send `compaction_update`.
@@ -154,9 +159,12 @@ impl InitializeRequest {
     pub fn client(&self) -> Client {
         let offered = &self.client_capabilities;
         let session = offered.session.as_ref();
-        let ciel = (self.client_info.as_ref()).is_some_and(|info| info.name == CIEL_CLIENT);
+        let name = (self.client_info.as_ref()).map_or("", |info| info.name.as_str());
+        // T3 Code offers `plan`, and no Ciel does.
+        let ciel = name == CIEL || (name == T3_CODE && offered.plan.is_none());
         Client {
             ciel,
+            t3_code: !ciel && name == T3_CODE,
             forms: (offered.elicitation.as_ref()).is_some_and(|e| e.form.is_some()),
             compactions: session.is_some_and(|s| s.compaction.is_some()),
             notices: session.is_some_and(|s| s.notices.is_some()),

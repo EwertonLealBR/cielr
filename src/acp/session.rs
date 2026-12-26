@@ -902,9 +902,9 @@ impl<T: Thread + 'static> Session<T> {
         self.send_marked(view, update, false, None);
     }
 
-    /// Whether the client shows a tool's output as markdown.
     fn fences_output(&self) -> bool {
-        !self.peer.client.get().ciel
+        let client = self.peer.client.get();
+        !client.ciel && !client.t3_code
     }
 
     /// Shows `text` as a paragraph of the answer, for what the client has no update for.

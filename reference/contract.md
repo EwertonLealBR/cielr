@@ -195,7 +195,7 @@ Methods cielR implements: `initialize`, `session/new`, `session/resume`, `sessio
 
 cielR works with any ACP client. What a client offers in `initialize` decides what cielR sends it. The other sections describe Ciel, and say where another client gets something else.
 
-**What only Ciel gets.** cielR knows Ciel by `clientInfo.name`, which is `t3-code`. The name decides these things and nothing else. A new entry needs the owner's approval.
+**What only Ciel gets.** cielR knows Ciel by the name `ciel` in `clientInfo.name`. Ciel is built from T3 Code and still sends its name, `t3-code`. So a client of that name that does not offer the capability `plan` is Ciel too, because T3 Code offers it and no Ciel does. This decides these things and nothing else. A new entry needs the owner's approval.
 
 - The tools of an MCP server named `ciel` run without a question. cielR leaves out a server of that name that another client sends.
 - cielR lists the tools of its MCP servers at the start of a turn and offers them all. Another client's servers are like the ones of the user's own `mcp.json` ("The user's MCP servers").
@@ -203,7 +203,7 @@ cielR works with any ACP client. What a client offers in `initialize` decides wh
 - Every failed request has the code `-32000` ("ACP: errors").
 - A proposed plan comes as `plan_update` although the client does not advertise `plan` ("ACP: plans and todos").
 - A question with choices that allows free text has one field and the form's mark `cognition.ai/allowOther` ("ACP: questions").
-- The text of a tool's output comes as it is, not as a code block ("ACP: a turn").
+- The text of a tool's output comes as it is, not as a code block ("ACP: a turn"). T3 Code gets this too, see below.
 - A running command sends no output before its end ("ACP: a turn").
 - An answer to a form without `_meta.cielr.answer.from` is not the user's ("ACP: questions").
 - The form about a project's MCP server offers "Always use it in this project" ("Tools").
@@ -217,6 +217,8 @@ cielR works with any ACP client. What a client offers in `initialize` decides wh
 - `session/list`, `session/delete` and `session/load` do not exist, because Ciel keeps its own list and history of threads.
 - The mode exists only as a config option. Another client has it as ACP's older session modes too ("ACP: config options"), because some clients, such as Toad, know only those.
 - A list of models that changed while a thread is open is not announced, because Ciel reads the list from `cielr status`. cielR takes a model of the new list there, but Ciel checks a choice against the options it got at `session/new`, `session/resume` or `session/fork`, so its user can pick such a model only after the next activation.
+
+**T3 Code** is a client like any other but for the text of a tool's output, which it shows as plain text and not as markdown. So it gets the text as it is.
 
 ## ACP: config options
 

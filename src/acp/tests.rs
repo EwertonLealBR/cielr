@@ -42,6 +42,7 @@ mod background_series;
 mod mcp;
 mod others;
 mod sessions;
+mod t3_code;
 
 const LIMIT: Duration = Duration::from_secs(30);
 /// How long a line from cielR may take.

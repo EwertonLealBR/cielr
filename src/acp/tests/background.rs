@@ -134,7 +134,7 @@ fn notices(server: &FakeServer, index: usize) -> usize {
         .count()
 }
 
-fn limit_reply() -> Reply {
+pub(super) fn limit_reply() -> Reply {
     let body = json!({"error": {"code": "usage_limit_reached", "resets_at": 1893456000}});
     Reply::status(429, &[], &body.to_string())
 }
