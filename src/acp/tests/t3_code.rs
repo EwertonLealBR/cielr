@@ -179,3 +179,21 @@ fn without_a_route_it_offers_every_sign_in_and_says_where_to_sign_in() {
         acp.end().await;
     });
 }
+
+#[test]
+fn without_a_route_the_first_prompt_keeps_the_one_it_found() {
+    let scratch = Scratch::new();
+    let kept = scratch.home().join("default-route");
+    run(LIMIT, async {
+        let server = FakeServer::start(vec![text_reply("Hi.")]).await;
+        let mut acp = Acp::start_with(&scratch, &server, json!([])).await;
+        let session = thread(&mut acp, &scratch, json!([]), "full").await;
+        assert!(
+            !kept.exists(),
+            "T3 Code also opens a session to check the setup"
+        );
+        acp.prompt(3, &session, "Hello.").await;
+        acp.end().await;
+    });
+    assert_eq!(fs::read_to_string(kept).unwrap(), "chatgpt");
+}

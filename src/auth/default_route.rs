@@ -1,5 +1,6 @@
 //! The route `cielr acp` serves without `--route`: the one the last `cielr acp --login <route>`
-//! chose, else the first that is signed in, else ChatGPT.
+//! chose, else the first subscription that is signed in, else ChatGPT. A key costs money with each
+//! request, so nothing but the user picks its route.
 
 use std::fs;
 use std::io;
@@ -12,7 +13,7 @@ use super::chatgpt::has_plan_use;
 use super::login;
 use super::store::Store;
 use crate::identity::NAME;
-use crate::session::private_dir;
+use crate::mcp::config::write;
 use crate::status::{self, ClaudeEnv, Route, Sources, State};
 
 /// The file in cielR's folder that holds the id of the chosen route.
@@ -23,14 +24,27 @@ const FILE: &str = "default-route";
 const READ_WAIT: Duration = Duration::from_secs(2);
 
 pub fn read(home: &Path, claude: &ClaudeEnv) -> Route {
-    let chosen = fs::read_to_string(home.join(FILE)).ok();
-    (chosen.and_then(|id| Route::parse(id.trim())))
-        .or_else(|| signed_in(home, claude))
+    chosen(home)
+        .or_else(|| subscription(home, claude))
         .unwrap_or(Route::ChatGpt)
 }
 
-/// A key in the environment does not count: nobody chose to pay for cielR with it.
-fn signed_in(home: &Path, claude: &ClaudeEnv) -> Option<Route> {
+/// Chooses `route`, which a thread uses, if `read` found it by itself. Then a later sign-in to
+/// another one does not change what the client serves.
+pub fn keep(home: &Path, route: Route) {
+    if chosen(home).is_none() && subscription(home, &ClaudeEnv::from_process()) == Some(route) {
+        // The next thread tries again.
+        let _ = save(home, route);
+    }
+}
+
+fn chosen(home: &Path) -> Option<Route> {
+    let id = fs::read_to_string(home.join(FILE)).ok()?;
+    Route::parse(id.trim())
+}
+
+/// The first subscription that is signed in.
+fn subscription(home: &Path, claude: &ClaudeEnv) -> Option<Route> {
     let file = Store::new(home).read().unwrap_or_default();
     let chatgpt = file.chatgpt.as_ref().is_some_and(|chatgpt| {
         let current = chatgpt.current.and_then(|id| chatgpt.registration(id));
@@ -42,12 +56,8 @@ fn signed_in(home: &Path, claude: &ClaudeEnv) -> Option<Route> {
     };
     if chatgpt {
         Some(Route::ChatGpt)
-    } else if claude() {
-        Some(Route::Claude)
-    } else if file.openai.is_some() {
-        Some(Route::OpenAi)
     } else {
-        file.anthropic.map(|_| Route::Anthropic)
+        claude().then_some(Route::Claude)
     }
 }
 
@@ -58,15 +68,15 @@ pub fn main(route: Route) -> ExitCode {
     }))
 }
 
-/// Signs `route` in and makes it the default. Another route than the
-/// one served so far that is ready needs no sign-in.
+/// Signs `route` in and makes it the default. One that is ready needs no sign-in, unless it was
+/// chosen before: then the user wants another account.
 fn sign_in(home: &Path, route: Route, sources: &Sources) -> Result<(), String> {
     let claude = ClaudeEnv::from_process();
     let ready = || {
         status::refresh(home, route, &claude, sources)
             .is_ok_and(|cache| cache.state == State::Ready)
     };
-    if read(home, &claude) != route && ready() {
+    if chosen(home) != Some(route) && ready() {
         println!("{NAME} is signed in already ({}).", route.label());
         thread::sleep(READ_WAIT);
     } else {
@@ -76,38 +86,64 @@ fn sign_in(home: &Path, route: Route, sources: &Sources) -> Result<(), String> {
 }
 
 fn save(home: &Path, route: Route) -> io::Result<()> {
-    private_dir(home)?;
-    fs::write(home.join(FILE), route.id())
+    write(home, FILE, route.id().as_bytes())
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::time::Duration;
 
-    use super::read;
+    use super::{chosen, keep, read, save, sign_in};
     use crate::auth::store::{KeyEntry, Secret, Store};
+    use crate::model::testkit::{FakeServer, run};
+    use crate::status::tests::{self as status, PLAN_USE, listed, models_answer, sources};
     use crate::status::{ClaudeEnv, Route};
+    use crate::tools::test_support::Scratch;
 
     #[test]
-    fn the_chosen_route_comes_before_one_that_is_signed_in() {
-        let home = std::env::temp_dir().join(format!("cielr-default-route-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&home);
+    fn a_subscription_is_found_and_kept_and_a_key_has_to_be_chosen() {
+        let scratch = Scratch::new();
+        let home = scratch.path("home");
         let route = || read(&home, &ClaudeEnv::default());
-        assert!(route() == Route::ChatGpt, "nothing is signed in");
+        status::sign_in(&home, PLAN_USE);
+        keep(&home, Route::Claude);
+        assert_eq!(chosen(&home), None, "nobody signed in to it");
+        keep(&home, Route::ChatGpt);
+        assert_eq!(chosen(&home), Some(Route::ChatGpt));
 
+        save(&home, Route::Claude).unwrap();
+        keep(&home, Route::ChatGpt);
+        assert_eq!(route(), Route::Claude, "a choice stays");
+
+        fs::write(home.join(super::FILE), "gone").unwrap();
         let store = Store::new(&home);
         let locked = store.lock().unwrap();
         let mut file = store.read().unwrap();
+        file.chatgpt = None;
         file.anthropic = Some(KeyEntry {
             key: Secret::new("key"),
         });
         locked.write(&file).unwrap();
-        assert!(route() == Route::Anthropic, "the only one");
+        assert_eq!(route(), Route::ChatGpt, "not the key's");
+        keep(&home, Route::Anthropic);
+        assert_eq!(chosen(&home), None);
+        save(&home, Route::Anthropic).unwrap();
+        assert_eq!(route(), Route::Anthropic);
+    }
 
-        super::save(&home, Route::OpenAi).unwrap();
-        assert!(route() == Route::OpenAi, "the chosen one");
-        fs::write(home.join(super::FILE), "gone").unwrap();
-        assert!(route() == Route::Anthropic);
-        fs::remove_dir_all(&home).unwrap();
+    #[test]
+    fn a_route_that_is_ready_is_chosen_without_another_sign_in() {
+        let scratch = Scratch::new();
+        let home = scratch.path("home");
+        status::sign_in(&home, PLAN_USE);
+        run(Duration::from_secs(10), async {
+            let server = FakeServer::start(vec![models_answer(vec![listed("gpt-6-luna")])]).await;
+            let (from, sources) = (home.clone(), sources(&server));
+            let signed_in =
+                tokio::task::spawn_blocking(move || sign_in(&from, Route::ChatGpt, &sources));
+            signed_in.await.unwrap().unwrap();
+        });
+        assert_eq!(chosen(&home), Some(Route::ChatGpt));
     }
 }

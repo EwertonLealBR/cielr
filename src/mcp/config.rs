@@ -504,7 +504,7 @@ pub fn keep_list(home: &Path, list: &str, key: &str, tools: &[Tool]) {
 }
 
 /// Replaces a file in `dir` at once, so a reader never sees half of it.
-fn write(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+pub fn write(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     private_dir(dir)?;
     let temp: PathBuf = dir.join(format!("{name}.{}", new_id()));
     let mut options = private_file();

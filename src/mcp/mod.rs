@@ -3,7 +3,7 @@
 //! Claude Code's tool server (`sdk_server`).
 
 pub mod client;
-mod config;
+pub mod config;
 mod output;
 pub mod sdk_server;
 mod secrets;

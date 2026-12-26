@@ -39,6 +39,7 @@ use super::peer::Peer;
 use super::session::{Activation, Session, context_size, error_data};
 use super::stdio::{Input, Line, Out};
 use crate::approvals::Mode;
+use crate::auth::default_route;
 use crate::auth::route::SignIn;
 use crate::engine::{Engine, Failure, NewThread, Settings, Thread, ToolSet, new_id};
 use crate::identity::{self, DISPLAY_NAME, NAME};
@@ -69,6 +70,8 @@ pub struct Agent<E: Engine> {
     route: Route,
     /// The arguments name the route. Else it is the default one.
     route_named: bool,
+    /// The default route is not yet kept for the threads to come.
+    keeps_route: Cell<bool>,
     sessions: RefCell<HashMap<String, Rc<Session<E::Thread>>>>,
     /// The threads that a load, a resume or a delete opens or deletes now. Another one of the same
     /// thread waits.
@@ -103,6 +106,7 @@ impl<E: Engine + 'static> Agent<E> {
             homes,
             route,
             route_named,
+            keeps_route: Cell::new(!route_named),
             sessions: RefCell::new(HashMap::new()),
             reserved: RefCell::default(),
             freed: Notify::new(),
@@ -319,6 +323,12 @@ impl<E: Engine + 'static> Agent<E> {
             ClientRequest::Prompt(prompt) => {
                 if let Some(session) = self.session(&id, &prompt.session_id) {
                     self.no_longer_unprompted(session.id());
+                    if self.keeps_route.take() {
+                        let (home, route) = (self.home.clone(), self.route);
+                        drop(tasks::spawn_blocking(move || {
+                            default_route::keep(&home, route)
+                        }));
+                    }
                     let (mut content, sent) = prompt.into_parts();
                     // Claude Code's safety check reads the whole message as the user's.
                     if self.route == Route::Claude {
