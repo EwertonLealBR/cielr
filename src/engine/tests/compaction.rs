@@ -9,8 +9,9 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 
 use super::{
-    CREATED, LIMIT, Scratch, UNREADABLE_SIGN_IN, body, done, engine, engine_over, fast, input,
-    message, new_thread, new_thread_with, open, prompt, settings, turn,
+    CREATED, LIMIT, Scratch, UNREADABLE_SIGN_IN, body, done, engine, engine_over,
+    engine_without_retries, fast, give_up, input, message, new_thread, new_thread_with, open,
+    prompt, settings, turn,
 };
 use crate::acp::ErrorClass;
 use crate::approvals::{self, Mode, ReviewModel, Verdict};
@@ -2249,6 +2250,45 @@ fn a_compaction_whose_sync_failed_is_completed_as_a_resume_reads_it() {
         let after = text_of(&server, 3);
         assert!(after.contains("SUMMARY") && !after.contains("\"first\""));
     });
+}
+
+#[test]
+fn a_compaction_whose_new_prefix_cannot_be_read_in_time_is_not_done_again() {
+    for stops in [false, true] {
+        let scratch = Scratch::new();
+        run(LIMIT, async {
+            let server = FakeServer::start(vec![
+                answer("One.", 100),
+                answer("Two.", 260_000),
+                answer("SUMMARY", 100),
+                answer("Three.", 100),
+            ])
+            .await;
+            let engine = engine_without_retries(&scratch, &server);
+            let thread = new_thread(&engine, &scratch, None).await;
+            let sink = Recorder::new(272_000);
+            assert_eq!(say(&thread, "first", &sink).await, Ok(Stop::EndTurn));
+            assert_eq!(say(&thread, "second", &sink).await, Ok(Stop::EndTurn));
+
+            let _held = thread.hold_read();
+            let hanging = thread.compact(None, &sink);
+            let ended = give_up(&scratch, &thread, hanging, r#""compaction""#, stops).await;
+            match stops {
+                true => assert_eq!(ended.result, Ok(Stop::Cancelled)),
+                false => assert_eq!(
+                    ended.result.unwrap_err().message,
+                    "The provider did not answer in time."
+                ),
+            }
+            assert_eq!(compactions(&sink.take()), ["completed"]);
+
+            // The read still hangs.
+            assert_eq!(say(&thread, "third", &sink).await, Ok(Stop::EndTurn));
+            assert!(compactions(&sink.take()).is_empty());
+            let after = text_of(&server, 3);
+            assert!(after.contains("SUMMARY") && !after.contains("\"first\""));
+        });
+    }
 }
 
 #[test]

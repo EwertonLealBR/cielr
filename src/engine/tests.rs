@@ -707,6 +707,57 @@ fn a_compaction_whose_read_of_the_log_hangs_ends_with_its_deadline_or_a_stop() {
     });
 }
 
+/// Waits for `hanging`, whose read of the `record` it wrote hangs. `stops` interrupts it once the log
+/// has the record.
+async fn give_up<T>(
+    scratch: &Scratch,
+    thread: &NativeThread<Account>,
+    hanging: impl Future<Output = T>,
+    record: &str,
+    stops: bool,
+) -> T {
+    let mut hanging = pin!(hanging);
+    if stops {
+        let log = log_path(scratch, thread.id());
+        let has_record = || fs::read_to_string(&log).is_ok_and(|log| log.contains(record));
+        while !has_record() {
+            let before = Duration::from_millis(5);
+            assert!(timeout(before, &mut hanging).await.is_err());
+        }
+        thread.interrupt();
+    }
+    hanging.await
+}
+
+#[test]
+fn a_read_of_the_first_prefix_that_hangs_ends_with_its_deadline_or_a_stop() {
+    for stops in [false, true] {
+        let scratch = Scratch::new();
+        run(LIMIT, async {
+            let server = FakeServer::start(vec![text_answer("One.", "")]).await;
+            let engine = engine_without_retries(&scratch, &server);
+            let thread = new_thread(&engine, &scratch, None).await;
+            let _held = thread.hold_read();
+            let hanging = turn(&thread, "first");
+            let result = give_up(&scratch, &thread, hanging, r#""prefix""#, stops).await;
+            match stops {
+                true => assert_eq!(result.0, Ok(Stop::Cancelled)),
+                false => assert_eq!(
+                    result.0.unwrap_err().message,
+                    "The provider did not answer in time."
+                ),
+            }
+            assert!(server.seen().is_empty());
+
+            // The read still hangs.
+            assert_eq!(turn(&thread, "second").await.0, Ok(Stop::EndTurn));
+            let kinds = kinds(&scratch, thread.id());
+            assert_eq!(kinds.iter().filter(|kind| **kind == "prefix").count(), 1);
+            assert_eq!(server.seen().len(), 1);
+        });
+    }
+}
+
 #[test]
 fn a_stream_cut_mid_tool_call_runs_no_tool() {
     let scratch = Scratch::new();

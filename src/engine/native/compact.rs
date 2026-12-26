@@ -73,7 +73,9 @@ struct Requests {
 /// A history `replace_history` replaced.
 struct Replaced {
     summary: String,
-    front: Front,
+    /// `None` when the user interrupted the read of the new prefix. The record counts then too, and
+    /// when the read failed.
+    front: Result<Option<Front>, Failure>,
     /// The sync of the `compaction` record. The record counts also when it failed: a resume
     /// reads it.
     synced: Result<(), Failure>,
@@ -336,10 +338,17 @@ impl<C: Credentials, S: Sink> Turn<'_, C, S> {
             self.emit(Event::Compaction { id: &id, state });
         }
         match result {
-            Ok(Some(replaced)) => {
-                replaced.synced?;
+            Ok(Some(Replaced { front, synced, .. })) => {
+                if !matches!(front, Ok(Some(_))) {
+                    // The next turn then estimates it, where the old size would compact again.
+                    self.thread.state.borrow_mut().used = 0;
+                }
+                synced?;
+                let Some(front) = front? else {
+                    return Ok(Compacted::Cancelled);
+                };
                 self.restore_staged()?;
-                Ok(Compacted::Done(replaced.front))
+                Ok(Compacted::Done(front))
             }
             Ok(None) => Ok(Compacted::Cancelled),
             Err(Unreplaced::NoSummary(failure)) => Ok(Compacted::Failed(failure)),
@@ -403,8 +412,13 @@ impl<C: Credentials, S: Sink> Turn<'_, C, S> {
             }
         };
         let known = thread.state.borrow().logged.prefix.clone();
-        let (synced, written) = thread
-            .with_log(move |log| {
+        let read = |history: &History| {
+            let prefix = history.read_prefix()?;
+            let prefix = prefix.expect("a compaction writes a prefix");
+            Ok((prefix, Logged::read(history, None)?, held_blocks(history)))
+        };
+        let (synced, read) = thread
+            .read_after(read, move |log| {
                 let entries = log.history.entries();
                 let Rest {
                     mut tail,
@@ -462,30 +476,27 @@ impl<C: Credentials, S: Sink> Turn<'_, C, S> {
                 start.extend(changed);
                 start.extend(tail);
                 let compaction = record::Compaction { info, start };
-                let synced = log
-                    .append(vec![Record::Compaction(compaction)], false)
+                log.append(vec![Record::Compaction(compaction)], false)
                     .and_then(|()| Ok(log.writer()?.sync()))
-                    .map_err(|error| Unreplaced::Log(log_failure(error)))?;
-                let item = log.history.prefix().expect("a compaction writes a prefix");
-                let written = log.history.read(item).and_then(|prefix| {
-                    let logged = Logged::read(&log.history, None)?;
-                    Ok((prefix, logged, held_blocks(&log.history)))
-                });
-                Ok((synced, written.map_err(read_failure)))
+                    .map_err(|error| Unreplaced::Log(log_failure(error)))
             })
             .await?;
         self.wrote.set(true);
 
-        let (prefix, logged, latest) = written.map_err(Unreplaced::Log)?;
-        let state = &mut *thread.state.borrow_mut();
-        state.logged = logged;
-        state.latest = latest;
-        let api = thread.shared.config.api;
-        let front = encode_front(&prefix, &state.turn_settings(), self.sink.efforts(), api)
-            .map_err(Unreplaced::Log)?;
-        let log = lock(&thread.log);
-        state.used = estimated(&log.history, &front);
-        state.used_seq = last_seq(&log.history);
+        let front = self.read_in_time(read).await.and_then(|read| {
+            let Some((prefix, logged, latest)) = read else {
+                return Ok(None);
+            };
+            let state = &mut *thread.state.borrow_mut();
+            state.logged = logged;
+            state.latest = latest;
+            let api = thread.shared.config.api;
+            let front = encode_front(&prefix, &state.turn_settings(), self.sink.efforts(), api)?;
+            let log = lock(&thread.log);
+            state.used = estimated(&log.history, &front);
+            state.used_seq = last_seq(&log.history);
+            Ok(Some(front))
+        });
         Ok(Some(Replaced {
             summary,
             front,

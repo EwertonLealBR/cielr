@@ -246,6 +246,8 @@ impl<C: Credentials> Native<C> {
                 closed: Ok(()),
             })),
             log_order: Arc::default(),
+            #[cfg(test)]
+            held_read: Cell::default(),
             resumed: Cell::default(),
             told_replaced: Cell::default(),
             logging_exits: tokio::sync::Mutex::new(()),
@@ -424,6 +426,9 @@ pub struct NativeThread<C> {
     log: Arc<Mutex<Log>>,
     /// Held by each log operation from before it starts until it ends (`with_log`).
     log_order: Arc<tokio::sync::Mutex<()>>,
+    /// The next read of `read_after` waits until its sender is dropped.
+    #[cfg(test)]
+    held_read: Cell<Option<std::sync::mpsc::Receiver<()>>>,
     /// `Thread::resumed` was called since the last turn began.
     resumed: Cell<bool>,
     /// The user was told that something else replaced the log.
@@ -764,6 +769,41 @@ impl<C: Credentials> NativeThread<C> {
         ordered(&self.log, &self.log_order, work).await
     }
 
+    /// Runs `write` on the log like `with_log`, and after it `read` on a copy of the history, in the same
+    /// job. Gives what `write` gave and the wait for `read`, which the caller can give up: a disk
+    /// that hangs in `read` holds up nothing else that needs the log.
+    async fn read_after<W: Send + 'static, E: Send + 'static, R: Send + 'static>(
+        &self,
+        read: impl FnOnce(&History) -> io::Result<R> + Send + 'static,
+        write: impl FnOnce(&mut Log) -> Result<W, E> + Send + 'static,
+    ) -> Result<(W, impl Future<Output = Result<R, Failure>>), E> {
+        let order = self.log_order.clone().lock_owned().await;
+        let log = self.log.clone();
+        let (sender, written) = oneshot::channel();
+        #[cfg(test)]
+        let held = self.held_read.take();
+        let reading = tasks::spawn_blocking(move || {
+            let (written, history) = {
+                let _order = order;
+                let log = &mut *lock(&log);
+                (write(log), log.history.clone())
+            };
+            let is_written = written.is_ok();
+            let _ = sender.send(written);
+            #[cfg(test)]
+            let _ = held.map(|held| held.recv());
+            is_written.then(|| read(&history))
+        });
+        let written = written.await.expect("the job sends what it wrote")?;
+        let read = async {
+            let read = reading
+                .await
+                .unwrap_or_else(|error| resume_unwind(error.into_panic()));
+            read.expect("the write worked").map_err(read_failure)
+        };
+        Ok((written, read))
+    }
+
     /// What `read` reads from the log. It works on a copy of the history, so a disk that hangs holds
     /// up nothing else that needs the log, and after `Client::in_time` the caller fails.
     async fn read_log<R: Send + 'static>(
@@ -1007,6 +1047,14 @@ impl<C: Credentials> NativeThread<C> {
     pub fn unsynced(&self) -> u64 {
         let log = lock(&self.log);
         log.writer.as_ref().expect("a turn ran").unsynced()
+    }
+
+    /// Makes the next read of `read_after` hang until the returned sender is dropped.
+    #[cfg(test)]
+    pub(super) fn hold_read(&self) -> std::sync::mpsc::Sender<()> {
+        let (release, held) = std::sync::mpsc::channel();
+        self.held_read.set(Some(held));
+        release
     }
 
     /// Keeps every work on the log waiting until the returned guard is dropped.
@@ -1470,7 +1518,9 @@ impl<C: Credentials, S: Sink> Turn<'_, C, S> {
         let Some(new) = self.uninterrupted(thread.mcp.connect()).await else {
             return Ok(Stop::Cancelled);
         };
-        let (mut front, read_with_front) = self.front(prefix, new).await?;
+        let Some((mut front, read_with_front)) = self.front(prefix, new).await? else {
+            return Ok(Stop::Cancelled);
+        };
         let first = !(lock(&thread.log).history.entries().iter())
             .any(|entry| matches!(&entry.record, Record::User(item) if item.environment));
         if let Some(prompt) = prompt {
@@ -1719,12 +1769,13 @@ impl<C: Credentials, S: Sink> Turn<'_, C, S> {
     /// last ones.
     ///
     /// The second value is the environment item's text if it was read with the prefix, and in it
-    /// `None` when the user interrupted that.
+    /// `None` when the user interrupted that. All is `None` when the user interrupted the read of the
+    /// written prefix, whose records the log keeps.
     async fn front(
         &self,
         prefix: Option<Box<RawValue>>,
         new: Offers,
-    ) -> Result<(Front, Option<Option<String>>), Failure> {
+    ) -> Result<Option<(Front, Option<Option<String>>)>, Failure> {
         let thread = self.thread;
         let (mut want, mut logged) = {
             let state = thread.state.borrow();
@@ -1761,19 +1812,16 @@ impl<C: Credentials, S: Sink> Turn<'_, C, S> {
             records.push(told);
             (title, description)
         });
-        let prefix = match prefix {
-            Some(prefix) => {
-                self.append(records, false).await?;
-                prefix
+        let mut written = None;
+        if prefix.is_some() {
+            self.append(records, false).await?;
+        } else {
+            let (sum, read) = self.append_prefix(records).await?;
+            if let Some(start) = &mut logged.prefix {
+                start.sum = sum;
             }
-            None => {
-                let (sum, prefix) = self.append_prefix(records).await?;
-                if let Some(start) = &mut logged.prefix {
-                    start.sum = sum;
-                }
-                prefix
-            }
-        };
+            written = Some(read);
+        }
         thread.mcp.offer(in_prefix);
         thread.state.borrow_mut().logged = logged;
         if let Some((title, description)) = notice {
@@ -1782,22 +1830,46 @@ impl<C: Credentials, S: Sink> Turn<'_, C, S> {
                 description: &description,
             });
         }
+        let prefix = match written {
+            Some(read) => self.read_in_time(read).await?,
+            None => prefix,
+        };
+        let Some(prefix) = prefix else {
+            return Ok(None);
+        };
         let api = self.thread.shared.config.api;
         let front = encode_front(&prefix, &want, self.sink.efforts(), api)?;
-        Ok((front, environment))
+        Ok(Some((front, environment)))
     }
 
-    /// Appends the thread's `prefix` record and the others of its first prompt. Returns the prefix as
-    /// the log has it, which is what every later turn sends, and its `LogItem::sum`.
-    async fn append_prefix(&self, records: Vec<Record>) -> Result<(u64, Box<RawValue>), Failure> {
+    /// Appends the thread's `prefix` record and the others of its first prompt. Returns its
+    /// `LogItem::sum` and the read of the prefix as the log has it, which is what every later turn
+    /// sends.
+    async fn append_prefix(
+        &self,
+        records: Vec<Record>,
+    ) -> Result<(u64, impl Future<Output = Result<Box<RawValue>, Failure>>), Failure> {
         let append = move |log: &mut Log| {
             log.append(records, false).map_err(log_failure)?;
-            let item = log.history.prefix().expect("the prefix was written");
-            Ok::<_, Failure>((item.sum, log.history.read(item)))
+            let prefix = log.history.prefix().expect("the prefix was written");
+            Ok::<_, Failure>(prefix.sum)
         };
-        let (sum, prefix) = self.thread.with_log(append).await?;
+        let read = |history: &History| {
+            let prefix = history.read_prefix()?;
+            Ok(prefix.expect("the prefix was written"))
+        };
+        let written = self.thread.read_after(read, append).await?;
         self.wrote.set(true);
-        Ok((sum, prefix.map_err(read_failure)?))
+        Ok(written)
+    }
+
+    /// What `read` gives within `Client::in_time`, or `None` when the user interrupts it.
+    async fn read_in_time<T>(
+        &self,
+        read: impl Future<Output = Result<T, Failure>>,
+    ) -> Result<Option<T>, Failure> {
+        let read = self.uninterrupted(self.thread.client.in_time(read)).await;
+        read.transpose()?.transpose()
     }
 
     /// Appends a `configuration_update` item when the thinking level changed since the log's
