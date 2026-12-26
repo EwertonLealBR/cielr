@@ -340,7 +340,7 @@ impl<C: Credentials, S: Sink> Turn<'_, C, S> {
         match result {
             Ok(Some(Replaced { front, synced, .. })) => {
                 if !matches!(front, Ok(Some(_))) {
-                    // The next turn then estimates it, where the old size would compact again.
+                    // The next turn then estimates it, where the old size could compact again.
                     self.thread.state.borrow_mut().used = 0;
                 }
                 synced?;

@@ -2253,7 +2253,7 @@ fn a_compaction_whose_sync_failed_is_completed_as_a_resume_reads_it() {
 }
 
 #[test]
-fn a_compaction_whose_new_prefix_cannot_be_read_in_time_is_not_done_again() {
+fn a_compaction_whose_new_prefix_cannot_be_read_in_time_counts() {
     for stops in [false, true] {
         let scratch = Scratch::new();
         run(LIMIT, async {
@@ -2261,7 +2261,7 @@ fn a_compaction_whose_new_prefix_cannot_be_read_in_time_is_not_done_again() {
                 answer("One.", 100),
                 answer("Two.", 260_000),
                 answer("SUMMARY", 100),
-                answer("Three.", 100),
+                Reply::status(400, &[], r#"{"error":{"message":"No."}}"#),
             ])
             .await;
             let engine = engine_without_retries(&scratch, &server);
@@ -2282,8 +2282,9 @@ fn a_compaction_whose_new_prefix_cannot_be_read_in_time_is_not_done_again() {
             }
             assert_eq!(compactions(&sink.take()), ["completed"]);
 
-            // The read still hangs.
-            assert_eq!(say(&thread, "third", &sink).await, Ok(Stop::EndTurn));
+            // The read still hangs. The refused request leaves the size the turn started with.
+            assert!(say(&thread, "third", &sink).await.is_err());
+            assert!(thread.used() < 10_000, "{}", thread.used());
             assert!(compactions(&sink.take()).is_empty());
             let after = text_of(&server, 3);
             assert!(after.contains("SUMMARY") && !after.contains("\"first\""));
