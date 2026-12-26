@@ -318,6 +318,9 @@ mod unix {
                     exit,
                 }),
                 Err(error) => {
+                    // `child` leads its group, and may have started something already.
+                    // SAFETY: killpg only sends a signal, and `child` is not reaped yet.
+                    unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL) };
                     let _ = child.kill();
                     let _ = child.wait();
                     Err(error)
@@ -786,9 +789,9 @@ mod tests {
         }
     }
 
-    /// Has the kernel refuse this thread and its children `pidfd_open`, as a sandbox may.
+    /// Has the kernel refuse this thread and its children the system call `call`, as a sandbox may.
     #[cfg(target_os = "linux")]
-    fn refuse_pidfd_open(errno: i32) {
+    fn refuse(call: libc::c_long, errno: i32) {
         // <linux/filter.h>: loads the call's number, which a `seccomp_data` starts with, and
         // answers one of them with an error.
         let step = |code: u32, jt, jf, k| libc::sock_filter {
@@ -803,7 +806,7 @@ mod tests {
                 libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
                 0,
                 1,
-                libc::SYS_pidfd_open as u32,
+                call as u32,
             ),
             step(
                 libc::BPF_RET | libc::BPF_K,
@@ -825,12 +828,46 @@ mod tests {
                 libc::prctl(libc::PR_SET_SECCOMP, mode, &raw const filter),
                 0
             );
-            assert_eq!(
-                libc::syscall(libc::SYS_pidfd_open, std::process::id(), 0),
-                -1
-            );
+            assert_eq!(libc::syscall(call, std::process::id(), 0), -1);
         }
         assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(errno));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_child_whose_exit_cannot_be_watched_dies_with_what_it_started() {
+        use std::io::Read;
+        use std::os::fd::AsRawFd;
+        use std::os::unix::process::CommandExt;
+
+        run_test(Duration::from_secs(30), async {
+            let (mut ended, held) = std::io::pipe().unwrap();
+            let only = held.as_raw_fd();
+            let mut command = Command::new("sleep");
+            command.arg("300");
+            // SAFETY: what runs after the fork calls only async-signal-safe functions.
+            unsafe {
+                command.pre_exec(move || {
+                    // Another process of the group, there before `spawn` can fail. It has `held` alone,
+                    // since `spawn` waits until nobody has its own pipe.
+                    if libc::fork() == 0 {
+                        for fd in (3..4096).filter(|fd| *fd != only) {
+                            libc::close(fd);
+                        }
+                        libc::sleep(20);
+                        libc::_exit(0);
+                    }
+                    Ok(())
+                });
+            }
+            refuse(libc::SYS_epoll_ctl, libc::ENOSPC);
+            let failed = super::spawn(command).err().expect("nothing sees its exit");
+            assert_eq!(failed.raw_os_error(), Some(libc::ENOSPC));
+            drop(held);
+            let started = std::time::Instant::now();
+            assert_eq!(ended.read(&mut [0]).unwrap(), 0);
+            assert!(started.elapsed() < Duration::from_secs(5), "it lives on");
+        });
     }
 
     /// Children that exit at once, are killed, run on after another one ended, or are dropped.
@@ -887,14 +924,14 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn every_exit_is_seen_once_where_pidfd_open_is_refused() {
-        refuse_pidfd_open(libc::EPERM);
+        refuse(libc::SYS_pidfd_open, libc::EPERM);
         every_exit_is_seen_once();
     }
 
     #[test]
     #[cfg(target_os = "linux")]
     fn every_exit_is_seen_once_where_pidfd_open_is_missing() {
-        refuse_pidfd_open(libc::ENOSYS);
+        refuse(libc::SYS_pidfd_open, libc::ENOSYS);
         every_exit_is_seen_once();
     }
 
