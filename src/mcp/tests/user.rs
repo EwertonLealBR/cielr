@@ -17,7 +17,7 @@ use crate::limits::{MCP_ANSWERS_AT_ONCE, MCP_QUESTION_MAX_CHARS, MCP_SERVERS_MAX
 use crate::mcp::config::{Entry, Target, read};
 use crate::mcp::testkit::{GIVEN_ENV, SIGNED_OUT_ENV, starts, stdio_entry};
 use crate::mcp::toolbox::{Call, Found, SEARCH, Toolbox};
-use crate::mcp::user::{FIND_TOOLS, Folders};
+use crate::mcp::user::{Approvals, FIND_TOOLS, Folders};
 use crate::tools::test_support::Scratch;
 use crate::tools::user::{Given, Question, Reply};
 use crate::tools::{CancelSignal, ToolOutput};
@@ -116,7 +116,7 @@ async fn answer_form(toolbox: &Toolbox, answer: &str, by_user: bool, by_other: b
             answers: vec![vec![Given::Chosen(answer.to_owned())]],
         })
     };
-    let _ = toolbox.approve(SEARCH, true, ask).await;
+    let _ = toolbox.approve(SEARCH, Approvals::ForGood, ask).await;
     asked.get()
 }
 

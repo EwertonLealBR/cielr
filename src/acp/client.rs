@@ -145,6 +145,8 @@ pub struct Client {
     pub t3_code: bool,
     /// cielR may ask questions with `elicitation/create`.
     pub forms: bool,
+    /// Another agent may answer them, so only an answer that says so is the user's.
+    pub agents_answer: bool,
     /// cielR may send `compaction_update`.
     pub compactions: bool,
     /// cielR may send a `notice`.
@@ -162,9 +164,11 @@ impl InitializeRequest {
         let name = (self.client_info.as_ref()).map_or("", |info| info.name.as_str());
         // T3 Code offers `plan`, and no Ciel does.
         let ciel = name == CIEL || (name == T3_CODE && offered.plan.is_none());
+        let t3_code = !ciel && name == T3_CODE;
         Client {
             ciel,
-            t3_code: !ciel && name == T3_CODE,
+            t3_code,
+            agents_answer: ciel || t3_code,
             forms: (offered.elicitation.as_ref()).is_some_and(|e| e.form.is_some()),
             compactions: session.is_some_and(|s| s.compaction.is_some()),
             notices: session.is_some_and(|s| s.notices.is_some()),

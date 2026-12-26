@@ -53,6 +53,7 @@ use crate::engine::{
 use crate::identity::DISPLAY_NAME;
 use crate::limits::{CONTEXT_SIZE_WAIT, TITLE_FILES};
 use crate::mcp::toolbox::Servers;
+use crate::mcp::user::Approvals;
 use crate::model::Usage;
 use crate::model::catalog::{self, ModelInfo};
 use crate::prompt::catalog::Catalog;
@@ -1089,7 +1090,8 @@ impl<T: Thread + 'static> Session<T> {
         }
         let form = questions::request(&self.id, call_id, questions, client.ciel);
         let answer = self.peer.request(AgentRequest::Elicitation(form)).await?;
-        questions::answers(&answer, questions, client.ciel).filter(|_| !view.too_late(&answer))
+        questions::answers(&answer, questions, client.ciel, client.agents_answer)
+            .filter(|_| !view.too_late(&answer))
     }
 }
 
@@ -1380,8 +1382,13 @@ impl<T: Thread + 'static> Sink for TurnSink<'_, T> {
         !self.session.peer.client.get().ciel
     }
 
-    fn approves_for_good(&self) -> bool {
-        self.session.peer.client.get().ciel
+    fn approvals(&self) -> Approvals {
+        let client = self.session.peer.client.get();
+        match (client.ciel, client.t3_code) {
+            (true, _) => Approvals::ForGood,
+            (_, true) => Approvals::Never,
+            _ => Approvals::ForSession,
+        }
     }
 
     fn window(&self) -> u64 {

@@ -10,6 +10,7 @@
 //! `allow` comes before both. It asks the user about each server of a project's file that they
 //! have not approved, and one they did not is neither started nor contacted.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -78,11 +79,23 @@ impl Reach {
     }
 }
 
+/// How the user may approve a project's server in the client.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Approvals {
+    /// For the later sessions too, also those of the other clients of this computer.
+    ForGood,
+    ForSession,
+    /// The client says of no answer that it is the user's.
+    Never,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Allowed {
     Yes,
     /// The user has not been asked.
     Unasked,
+    /// The client is one of `Approvals::Never`.
+    Unaskable,
     /// Why not, for the rest of the session.
     No(&'static str),
 }
@@ -197,10 +210,10 @@ impl UserServer {
 
     /// Makes sure the user approved the server, with `ask` when they have not been asked. False
     /// when they closed the form without an answer that it offered, or when someone else answered, so
-    /// the caller asks nothing more now. Only with `for_good` they may approve it for the later sessions too.
+    /// the caller asks nothing more now.
     pub async fn allow(
         &self,
-        for_good: bool,
+        approvals: Approvals,
         ask: &impl AsyncFn(&Question) -> Option<Reply>,
     ) -> bool {
         let Some(question) = &self.question else {
@@ -216,6 +229,10 @@ impl UserServer {
             self.allowed.set(Allowed::Yes);
             return true;
         }
+        if approvals == Approvals::Never {
+            self.allowed.set(Allowed::Unaskable);
+            return true;
+        }
         let choice = |label: &str, value: &str| Choice {
             label: label.to_owned(),
             value: value.to_owned(),
@@ -225,7 +242,7 @@ impl UserServer {
             choice("Use it in this session", ONCE),
             choice("Do not use it", "no"),
         ];
-        if !for_good {
+        if approvals != Approvals::ForGood {
             options.remove(0);
         }
         let question = Question {
@@ -247,7 +264,7 @@ impl UserServer {
             ALWAYS | ONCE if !reply.by_user => Allowed::No(
                 "cielR was not told that the user gave the approval. They can add the server to the mcp.json in cielR's own folder instead",
             ),
-            ALWAYS if for_good => {
+            ALWAYS if approvals == Approvals::ForGood => {
                 let (folders, key) = (self.folders.clone(), self.key.clone());
                 let name = self.namespace.clone();
                 let kept =
@@ -269,9 +286,13 @@ impl UserServer {
         let why = match self.allowed.get() {
             Allowed::Yes => return None,
             Allowed::Unasked => {
-                "the user has not approved it. They can also add it to the mcp.json in cielR's own folder"
+                "the user has not approved it. They can also add it to the mcp.json in cielR's own folder".into()
             }
-            Allowed::No(why) => why,
+            Allowed::Unaskable => Cow::Owned(format!(
+                "the user cannot approve it in this client. Tell them that they can add it to {} themselves",
+                self.folders.home.join(config::FILE).display()
+            )),
+            Allowed::No(why) => why.into(),
         };
         Some(Error::Failed(format!(
             "MCP server {} of this project is not used: {why}",

@@ -30,6 +30,7 @@ fn ciel_is_known_by_its_name_and_before_it_had_one_by_offering_no_plan() {
         let params = json!({"clientInfo": {"name": name}, "clientCapabilities": capabilities});
         let request: InitializeRequest = serde_json::from_value(params).unwrap();
         let client = request.client();
+        assert_eq!(client.agents_answer, client.ciel || client.t3_code);
         (client.ciel, client.t3_code)
     };
     let plan = || json!({"plan": {}});
@@ -196,4 +197,34 @@ fn without_a_route_the_first_prompt_keeps_the_one_it_found() {
         acp.end().await;
     });
     assert_eq!(fs::read_to_string(kept).unwrap(), "chatgpt");
+}
+
+#[test]
+fn a_projects_server_is_not_asked_about_and_the_user_hears_where_to_add_it() {
+    let scratch = Scratch::new();
+    let starts = scratch.dir.join("starts");
+    let servers = json!({"mcpServers": {"files": stdio_entry(&starts)}});
+    scratch.write("work/.cielr/mcp.json", &servers.to_string());
+    run(LIMIT, async {
+        let find =
+            json!({"namespace": "mcp", "name": "find_tools", "arguments": {"query": "echo"}});
+        let replies = vec![calls_reply(0, json!([find])), text_reply("Done.")];
+        let server = FakeServer::start(replies).await;
+        let mut acp = Acp::start(&scratch, &server).await;
+        let session = thread(&mut acp, &scratch, json!([]), "full").await;
+        acp.send(&[prompt_request(3, &session, "Echo.")]).await;
+        let lines = acp.lines_until(|line| line["id"] == 3).await;
+        assert!(
+            lines
+                .iter()
+                .all(|line| line["method"] != "elicitation/create"),
+            "{lines:?}"
+        );
+        acp.end().await;
+        let own = scratch.home().join("mcp.json");
+        let own = json!(own.to_string_lossy()).to_string();
+        let told = &model_bodies(&server)[1];
+        assert!(told.contains(own.trim_matches('"')), "{told}");
+        assert!(!starts.exists());
+    });
 }

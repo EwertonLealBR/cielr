@@ -57,6 +57,7 @@ use crate::approvals::{Mode, ReviewModel, Target, Verdict};
 use crate::identity::{DISPLAY_NAME, NAME};
 use crate::limits::{STEERING_QUEUE_MAX_BYTES, STEERING_QUEUE_MAX_MESSAGES};
 use crate::mcp::toolbox::Servers;
+use crate::mcp::user::Approvals;
 use crate::model::{ModelError, Usage};
 use crate::prompt::repeats::{Dropped, Latest};
 use crate::session;
@@ -433,10 +434,9 @@ pub trait Sink {
         false
     }
 
-    /// Whether the user may approve a project's MCP server for longer than the session. That approval
-    /// also counts in the other clients of this computer.
-    fn approves_for_good(&self) -> bool {
-        true
+    /// How the user may approve a project's MCP server.
+    fn approvals(&self) -> Approvals {
+        Approvals::ForGood
     }
 
     /// The context window of the turn's model in tokens, or 0 when unknown. Compaction keeps

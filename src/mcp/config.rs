@@ -40,7 +40,7 @@ use crate::prompt::repeats::hash;
 use crate::session::{private_dir, private_file};
 use crate::tools::real;
 
-const FILE: &str = "mcp.json";
+pub const FILE: &str = "mcp.json";
 
 /// The approvals in cielR's folder: `Entry::key` to a line that says what it is, for a person
 /// who takes one back.

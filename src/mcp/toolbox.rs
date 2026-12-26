@@ -40,7 +40,7 @@ use serde_json::value::RawValue;
 use tokio::time::timeout;
 
 use super::client::{Client, Error, HttpClients, Timing, Tool};
-use super::user::{self, FIND_TOOLS, Folders, NAME_TAKEN, Reach, UserServer};
+use super::user::{self, Approvals, FIND_TOOLS, Folders, NAME_TAKEN, Reach, UserServer};
 use super::{output, warn};
 use crate::approvals::Owner;
 use crate::identity;
@@ -425,21 +425,20 @@ impl Toolbox {
 
     /// Asks the user, with `ask`, about each server of a project's file that a call of a tool of
     /// `namespace` would start or contact and they have not decided on. Fails with the result of a
-    /// call that cannot run without their approval. `call` uses no server without it either. With
-    /// `for_good` they may approve a server for longer than the session.
+    /// call that cannot run without their approval. `call` uses no server without it either.
     ///
     /// Call it before anything else decides on the call: the user may change the mode while the
     /// form is open.
     pub async fn approve(
         &self,
         namespace: &str,
-        for_good: bool,
+        approvals: Approvals,
         ask: impl AsyncFn(&Question) -> Option<Reply>,
     ) -> Result<(), String> {
         let user = self.user.borrow().clone();
         for server in user.iter() {
             let used = [SEARCH, &server.namespace].contains(&namespace);
-            if used && !server.allow(for_good, &ask).await {
+            if used && !server.allow(approvals, &ask).await {
                 break;
             }
         }

@@ -88,8 +88,13 @@ pub fn request<'a>(
 /// same `questions` and `ciel`, and none for a question left blank. `None` for a form the user
 /// declined or cancelled, and for an answer cielR cannot read. A field that holds what the form did
 /// not offer leaves only its question unanswered. A client that does not say who answered means the
-/// user, except Ciel.
-pub fn answers(answer: &Received, questions: &[Question], ciel: bool) -> Option<Reply> {
+/// user, unless there `agents_answer` too.
+pub fn answers(
+    answer: &Received,
+    questions: &[Question],
+    ciel: bool,
+    agents_answer: bool,
+) -> Option<Reply> {
     let response = serde_json::from_str(answer.result.get()).ok()?;
     let ElicitationResponse::Accept { content, meta } = response else {
         return None;
@@ -114,7 +119,7 @@ pub fn answers(answer: &Received, questions: &[Question], ciel: bool) -> Option<
     let sender = AnswerMeta::sender(meta);
     Some(Reply {
         order: answer.order,
-        by_user: sender.map_or(!ciel, |sender| sender == Sender::User),
+        by_user: sender.map_or(!agents_answer, |sender| sender == Sender::User),
         by_other: sender == Some(Sender::Other),
         answers,
     })
@@ -179,7 +184,7 @@ mod tests {
                 order: 1,
                 result: serde_json::value::RawValue::from_string(result).unwrap(),
             };
-            let mut reply = answers(&received, &questions, ciel).unwrap();
+            let mut reply = answers(&received, &questions, ciel, ciel).unwrap();
             reply.answers.remove(0)
         };
         let chosen = |text: &str| Given::Chosen(text.to_owned());
@@ -232,6 +237,31 @@ mod tests {
         ] {
             let what = format!("{question} {content} {ciel}");
             assert_eq!(given(question.clone(), content, ciel), expected, "{what}");
+        }
+    }
+
+    #[test]
+    fn an_answer_that_names_nobody_is_the_users_only_where_no_agent_answers() {
+        let questions: Vec<Question> =
+            serde_json::from_value(json!([{"question": "Why?", "header": "Why"}])).unwrap();
+        let from = |sender: &str| json!({"cielr": {"answer": {"from": sender}}});
+        for (agents_answer, meta, by_user, by_other) in [
+            (false, json!(null), true, false),
+            (true, json!(null), false, false),
+            (true, from("user"), true, false),
+            (false, from("other"), false, true),
+        ] {
+            let result = json!({"action": "accept", "content": {"q1": "a"}, "_meta": meta});
+            let received = Received {
+                order: 1,
+                result: serde_json::value::to_raw_value(&result).unwrap(),
+            };
+            let reply = answers(&received, &questions, false, agents_answer).unwrap();
+            assert_eq!(
+                (reply.by_user, reply.by_other),
+                (by_user, by_other),
+                "{result}"
+            );
         }
     }
 }
