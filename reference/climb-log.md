@@ -6,8 +6,8 @@ What was tried to make cielR cost less than release 0.1.0 (commit 61688f2), and 
 
 The climb ran from 24 to 26 December and ended at 4 merged steps. Against 0.1.0, with the main of step 4 (daed2b29): memory **2.43x**, speed **1.52x**, 1 thread alone 3.16x, an empty thread 5.7 to 1.1 MiB, a long one 10.3 to 3.3 MiB, the answer to a resume 8.6 to 2.0 ms. The target of 10x was not reached. For CPU it cannot be, see the floor below. What holds each number back now:
 
-- **Memory:** each of 5 open threads shares the binary with the others, so its own memory counts most, 0.87 MiB in all. Half of what 1 thread alone holds after a turn is program code that the turn runs.
-- **Speed:** the CPU of all the work, 1,974 ms. The largest part is encrypting and sending 346 MB.
+- **Memory:** about 90% of what 1 thread alone holds after a turn is program code, 2.4 to 2.7 MiB, and its own data take 0.28 to 0.34 MiB (`short` and `rounds` of the judge). In 0.1.0 it was 6.0 to 6.7 and 0.87 to 1.04. 5 threads share the program code, so each of them holds 0.87 MiB in all.
+- **Speed:** the CPU of all the work, 1,974 ms. By the floor below, a bare client needs at least 465 ms for the same bytes and pieces.
 
 3 features and the 4 repairs from the last exam followed with #198 (8129e326) by `judge.sh --check`. A thread holds the same code when it is opened, and between 0.05 MiB less and 0.08 more in the other states. No exam has measured that version. Support for more ACP clients (#186) and the WebSocket route (#161) are open pull requests, and the ideas left over are in #199.
 
