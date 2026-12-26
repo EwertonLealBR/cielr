@@ -1,9 +1,5 @@
 //! What decides whether the end of a background command starts a turn that sends a request.
 
-use std::future::poll_fn;
-use std::pin::{Pin, pin};
-use std::task::Poll;
-
 use super::*;
 use crate::limits::BACKGROUND_WAKES_IN_A_ROW;
 
@@ -202,18 +198,6 @@ fn a_close_leaves_the_exit_to_the_stop_that_waits_for_it() {
         closed.unwrap();
         assert!(exit.unwrap().is_some());
     });
-}
-
-/// Runs `turn` until `reached`, and leaves it there.
-async fn until(mut turn: Pin<&mut impl Future>, reached: impl Fn() -> bool) {
-    poll_fn(|context| {
-        if reached() {
-            return Poll::Ready(());
-        }
-        assert!(turn.as_mut().poll(context).is_pending(), "the turn ended");
-        Poll::Pending
-    })
-    .await;
 }
 
 #[test]

@@ -4,11 +4,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fs;
+use std::future::poll_fn;
 use std::path::{Path, PathBuf};
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
+use std::task::Poll;
 use std::time::Duration;
 
 use serde_json::value::RawValue;
@@ -240,7 +242,7 @@ async fn new_thread_with(
     engine.create(thread).await.unwrap()
 }
 
-fn prompt(id: u64, text: &str) -> Prompt {
+pub(super) fn prompt(id: u64, text: &str) -> Prompt {
     Prompt {
         id,
         parts: vec![Part::Text(text.to_owned())],
@@ -297,6 +299,20 @@ async fn turn(thread: &NativeThread<Account>, text: &str) -> (Result<Stop, Failu
         .turn(prompt(1, text), &Listen::new(|event| record(&seen, &event)))
         .await;
     (ended.result, seen.into_inner())
+}
+
+/// Runs `turn` until `reached`, and leaves it there.
+pub(super) async fn until(mut turn: Pin<&mut impl Future>, reached: impl Fn() -> bool) {
+    poll_fn(|context| {
+        if !reached() {
+            assert!(turn.as_mut().poll(context).is_pending(), "the turn ended");
+        }
+        match reached() {
+            true => Poll::Ready(()),
+            false => Poll::Pending,
+        }
+    })
+    .await;
 }
 
 /// An engine that asks once, so that a deadline is not 4 of them.

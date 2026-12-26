@@ -7,6 +7,7 @@ use super::super::background::{
 };
 use super::compaction::{asks_for_summary, assert_share_their_prefix};
 use super::*;
+use crate::identity::TEST_EXITS_ENV;
 use crate::limits::COMPACTION_CEILING_TOKENS;
 use crate::tools::test_support::dead;
 
@@ -543,6 +544,50 @@ fn a_compaction_keeps_what_the_model_was_not_told_and_the_ids_that_run() {
         assert_eq!(notices(&request), 2);
         assert_eq!(count(&request, "run now, by task id:"), 1);
         case.cielr.end().await;
+    });
+}
+
+#[test]
+fn commands_that_end_one_after_another_are_not_told_again_after_a_compaction() {
+    with_claude(1, async |binary| {
+        let scratch = Scratch::new();
+        let waits = |name: &str| format!("until [ -e {name} ]; do sleep 0.01; done");
+        // At random the turn told of the last one before it logged that exit.
+        let times = 8;
+        let replies = (0..times).flat_map(|_| {
+            vec![
+                call(&[
+                    start("toolu_1", &waits("one")),
+                    start("toolu_2", &waits("two")),
+                    start("toolu_3", &waits("three")),
+                ]),
+                call(&[now("toolu_4", &waits("round"))]),
+                say("All ended."),
+                say("<summary>\nSUMMARY\n</summary>"),
+                say("I know."),
+            ]
+        });
+        let server = FakeServer::start(replies.collect()).await;
+        sign_in(&scratch);
+        let test = "engine::claude_code::commands::tests::commands_end_while_the_log_takes_the_exit_before";
+        let ran = command(&scratch, &server, &binary)
+            .args([test, "--exact", "--ignored", "--nocapture"])
+            .env(TEST_EXITS_ENV, times.to_string())
+            .current_dir(scratch.work())
+            .env("HOME", scratch.dir.join("user"))
+            .env("USERPROFILE", scratch.dir.join("user"))
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .kill_on_drop(true)
+            .output()
+            .await
+            .unwrap();
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(said.contains("1 passed"), "{ran:?}");
+        let requests = requests(&server);
+        for turns in requests.chunks(5) {
+            assert_eq!((notices(&turns[2]), notices(&turns[4])), (3, 0));
+        }
+        assert_eq!(requests.len(), 5 * times);
     });
 }
 

@@ -279,22 +279,25 @@ pub(super) fn told_in<'r>(
     })
 }
 
-/// Wakes that send no request, so they need no Claude Code.
+/// Wakes that send no request, so they need no Claude Code, and what a test of `acp` runs with one.
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::path::Path;
+    use std::pin::pin;
 
     use super::super::{ClaudeCode, ClaudeThread, Config, Timing};
     use super::*;
     use crate::approvals::Mode;
+    use crate::engine::tests::{prompt, until};
     use crate::engine::{Engine, Listen, NewThread, Settings, Stop, Thread, ToolSet};
+    use crate::identity::TEST_EXITS_ENV;
     use crate::limits::BACKGROUND_WAKES_IN_A_ROW;
     use crate::prompt::instructions::Homes;
     use crate::tools::{self, CancelSignal};
 
-    /// A thread of a cielR whose files are in `dir`, and the id of its background command, which
-    /// fails after half a second.
-    async fn thread(dir: &Path) -> (ClaudeThread, String) {
+    /// A thread of a cielR whose files are in `dir`.
+    async fn new_thread(dir: &Path) -> ClaudeThread {
         let engine = ClaudeCode::new(Config {
             home: dir.join("home"),
             homes: Homes {
@@ -317,7 +320,12 @@ mod tests {
             registration: None,
             settings,
         };
-        let thread = engine.create(new).await.unwrap();
+        engine.create(new).await.unwrap()
+    }
+
+    /// `new_thread`, and the id of its background command, which fails after half a second.
+    async fn thread(dir: &Path) -> (ClaudeThread, String) {
+        let thread = new_thread(dir).await;
         let context = &thread.0.context;
         let start = r#"{"command": "sleep 0.5; exit 7", "background": true}"#;
         let input = Input::parse(tools::find("bash"), start);
@@ -383,6 +391,69 @@ mod tests {
                 assert_eq!(wake(&thread).await, (0, String::new()));
                 assert_eq!(thread.0.untold().len(), 1);
             });
+        }
+    }
+
+    /// In a process of its own, because Claude Code's server and sign-in come from the environment.
+    #[test]
+    #[ignore = "a test of `acp::tests::claude::background` runs it with a server"]
+    fn commands_end_while_the_log_takes_the_exit_before() {
+        let Ok(times) = std::env::var(TEST_EXITS_ENV) else {
+            return;
+        };
+        let dir = std::env::current_dir().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        tokio::task::LocalSet::new().block_on(&runtime, async {
+            let thread = new_thread(&dir).await;
+            for _ in 0..times.parse().unwrap() {
+                end_one_after_another(&thread, &dir).await;
+                let compacted = thread.compact(None, &Listen::new(|_| {})).await;
+                compacted.result.unwrap();
+                let ended = thread.turn(prompt(2, "Go on."), &Listen::new(|_| {})).await;
+                ended.result.unwrap();
+            }
+            thread.close().await.unwrap();
+        });
+    }
+
+    /// Runs a turn that starts 3 commands and then waits for another one. Each command runs until
+    /// `dir` has a file with its name, and ends while the turn waits for the log to take the one
+    /// before it.
+    async fn end_one_after_another(thread: &ClaudeThread, dir: &Path) {
+        let commands = &thread.0.context.commands;
+        let end = |name: &str| std::fs::write(dir.join(name), "").unwrap();
+        let ended = async |task: &str| {
+            while commands.runs(task) {
+                commands.changed().await;
+            }
+        };
+        let logged = |task: &str| {
+            let exit = format!("{{\"commandId\":\"{task}\",\"exitCode\"");
+            let log = std::fs::read_to_string(thread.0.paths.log()).unwrap();
+            log.contains(&exit)
+        };
+        let waits = Cell::new(false);
+        let sink = Listen::new(|event| {
+            waits.set(waits.get() || matches!(event, Event::ToolRunning { .. }));
+        });
+        let mut telling = pin!(thread.turn(prompt(1, "Start them."), &sink));
+        until(telling.as_mut(), || waits.get()).await;
+        let running = commands.running();
+        let tasks: Vec<&str> = running.iter().map(|(task, _)| task.as_str()).collect();
+        end("one");
+        until(telling.as_mut(), || logged(tasks[0])).await;
+        end("two");
+        ended(tasks[1]).await;
+        end("round");
+        until(telling.as_mut(), || logged(tasks[1])).await;
+        end("three");
+        ended(tasks[2]).await;
+        telling.await.result.unwrap();
+        for name in ["one", "two", "three", "round"] {
+            std::fs::remove_file(dir.join(name)).unwrap();
         }
     }
 }

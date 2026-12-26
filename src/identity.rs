@@ -67,6 +67,11 @@ pub const TEST_ANTHROPIC_URL_ENV: &str = "CIELR_TEST_ANTHROPIC_URL";
 #[cfg(test)]
 pub const TEST_CLAUDE_WARM_ENV: &str = "CIELR_TEST_CLAUDE_WARM_MS";
 
+/// Test builds only: how often the commands of a thread in the working folder end one right after
+/// another (`engine::claude_code::commands`), for a test that starts itself again.
+#[cfg(test)]
+pub const TEST_EXITS_ENV: &str = "CIELR_TEST_EXITS";
+
 /// `cielr <arguments>` for the user's terminal, which lacks the variable that moved cielR's folder.
 /// An `auth` error names it.
 pub fn terminal_command(arguments: &str) -> String {
