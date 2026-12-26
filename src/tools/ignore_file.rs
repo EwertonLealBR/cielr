@@ -18,7 +18,8 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder, Glob, gitconfig_excludes_pa
 use memchr::memmem;
 
 use crate::limits::{
-    IGNORE_FILE_BYTES, IGNORE_FILE_WILD_RULES, IGNORE_QUESTION_LOOKS, IGNORE_RULE_LOOKS,
+    IGNORE_FILE_BYTES, IGNORE_FILE_MAX_BYTES, IGNORE_FILE_WILD_RULES, IGNORE_QUESTION_LOOKS,
+    IGNORE_RULE_LOOKS,
 };
 use crate::project::read_file;
 
@@ -65,7 +66,7 @@ struct NameParts {
 impl IgnoreFile {
     /// The rules in `file` for what `folder` holds. A file or line that cannot be read adds none.
     pub fn read(folder: &Path, file: &Path) -> IgnoreFile {
-        let Some(text) = read_file(file) else {
+        let Some(text) = read_file(file, IGNORE_FILE_MAX_BYTES) else {
             return IgnoreFile::default();
         };
         let mut lines = Vec::new();
@@ -396,10 +397,17 @@ mod tests {
     }
 
     #[test]
-    fn a_file_has_rules_only_when_it_is_a_regular_one() {
+    fn a_file_has_rules_only_when_it_is_a_regular_one_that_is_not_too_large() {
         let scratch = Scratch::new();
         let file = scratch.path("rules");
         let has_rules = |file: &Path| !IgnoreFile::read(&scratch.0, file).is_empty();
+        for (size, expected) in [
+            (IGNORE_FILE_MAX_BYTES, true),
+            (IGNORE_FILE_MAX_BYTES + 1, false),
+        ] {
+            fs::write(&file, &"a\n".repeat(size).as_bytes()[..size]).unwrap();
+            assert_eq!(has_rules(&file), expected, "{size}");
+        }
         fs::write(&file, "a").unwrap();
         assert!(!has_rules(&scratch.0));
         #[cfg(unix)]
