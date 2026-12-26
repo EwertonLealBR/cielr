@@ -1049,6 +1049,7 @@ pub fn error_data(failure: &Failure) -> Box<ErrorData> {
     Box::new(ErrorData {
         class: failure.class,
         message: failure.message.clone(),
+        details: None,
         retryable: failure.retryable,
         kept: None,
         turn_id: None,
