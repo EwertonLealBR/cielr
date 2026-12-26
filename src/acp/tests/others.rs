@@ -285,12 +285,15 @@ fn a_mode_set_in_either_way_shows_in_both_but_ciel_has_only_the_option() {
         assert_eq!(refused["id"], 6, "{refused}");
         assert_eq!(refused["error"]["code"], -32602, "{refused}");
 
-        // 2 changes at once: whatever the client is told last is the mode the thread has.
+        // 2 changes at once, answered in any order: whatever the client is told last is the mode the
+        // thread has.
         let first = acp.option_request(7, session, "mode", "plan");
         let second = acp.option_request(8, session, "mode", "auto");
         acp.send(&[first, second]).await;
-        let mut lines = acp.lines_until(|line| line["id"] == 8).await;
-        lines.push(acp.next().await);
+        let mut lines = Vec::new();
+        for _ in 0..4 {
+            lines.push(acp.next().await);
+        }
         let answered = lines.iter().filter(|line| line["result"] == json!({}));
         assert_eq!(answered.count(), 2, "{lines:?}");
         let updates = lines.iter().map(|line| &line["params"]["update"]);
