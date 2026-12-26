@@ -5,6 +5,7 @@ use super::background::limit_reply;
 use super::others::printed;
 use super::*;
 use crate::acp::client::InitializeRequest;
+use crate::mcp::testkit::stdio_entry;
 
 const OPENING: &str = r#"{"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":2,"info":{"name":"t3-code","version":"0.0.0"},"capabilities":{"session":{"promptSuggestions":{}},"elicitation":{"form":{},"url":{}}},"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"session":{"promptSuggestions":{},"notices":{},"compaction":{}},"plan":{},"elicitation":{"form":{},"url":{}}},"clientInfo":{"name":"t3-code","version":"0.0.0"}},"id":1073741824,"traceId":"03921ceebeb5cdd9ee73bc96d02264bf","spanId":"efb80e9603213073","sampled":true}"#;
 
@@ -61,6 +62,43 @@ fn a_command_shows_plain_output_live_and_a_limit_has_its_own_code() {
         let error = acp.prompt(4, &session, "Go on.").await["error"].clone();
         assert_eq!(error["code"], -32003);
         assert_eq!(error["data"]["resetsAt"], "2030-01-01T00:00:00Z");
+        acp.end().await;
+    });
+}
+
+#[test]
+fn its_own_tools_work_with_the_token_it_sets_and_ask_like_any_others() {
+    let scratch = Scratch::new();
+    let entry = stdio_entry(&scratch.dir.join("starts"));
+    let mut env = entry["env"].as_object().unwrap().clone();
+    env.insert("T3_ACP_MCP_AUTHORIZATION".into(), json!("Bearer own"));
+    let env = env
+        .iter()
+        .map(|(name, value)| json!({"name": name, "value": value}));
+    let own = json!([{"name": "t3-code", "command": entry["command"], "args": entry["args"],
+        "env": env.collect::<Vec<_>>()}]);
+    run(LIMIT, async {
+        let find =
+            json!({"namespace": "mcp", "name": "find_tools", "arguments": {"query": "echo"}});
+        let echo = json!({"namespace": "t3-code", "name": "echo", "arguments": {}});
+        let replies = vec![
+            calls_reply(0, json!([find])),
+            calls_reply(1, json!([echo])),
+            text_reply("Done."),
+        ];
+        let server = FakeServer::start(replies).await;
+        let mut acp = Acp::start(&scratch, &server).await;
+        let session = thread(&mut acp, &scratch, own, "ask").await;
+        acp.send(&[prompt_request(3, &session, "Echo.")]).await;
+        let asked = acp.next_where(asks_permission).await;
+        assert_eq!(asked["params"]["toolCall"]["title"], "t3-code.echo");
+        acp.send(&[permission_answer(&asked, "allow_once")]).await;
+        let lines = acp.lines_until(|line| line["id"] == 3).await;
+        let mut updates = lines.iter().map(|line| &line["params"]["update"]);
+        assert!(
+            updates.any(|update| update["status"] == "completed"),
+            "{lines:?}"
+        );
         acp.end().await;
     });
 }

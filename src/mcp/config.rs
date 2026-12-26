@@ -290,7 +290,10 @@ fn entry(
             if !fields.env.is_empty() {
                 let _ = write!(question, "\n\nIt sets:\n{}", pairs(&fields.env, "="));
             }
-            if let Some(name) = fields.env.keys().find(|name| is_withheld(name)) {
+            // What a client sets there is its own, such as T3 Code's token for its own server.
+            let from_client = matches!(scope, Scope::Client { .. });
+            let mut set = fields.env.keys().filter(|_| !from_client);
+            if let Some(name) = set.find(|name| is_withheld(name)) {
                 return Err(format!("no MCP server gets the variable {name}"));
             }
             let program = variables.expand(command)?;
