@@ -24,6 +24,10 @@ const OVERLOADED: i32 = -32004;
 
 const INTERNAL_ERROR: i32 = -32603;
 
+/// What the message of an `auth` error tells the user to run.
+const LOGIN: &str = "cielr login";
+const IN_T3_CODE: &str = "In T3 Code, sign in under Settings, Providers.";
+
 /// Code for a value a config option does not offer, and for params cielR cannot read.
 pub const INVALID_PARAMS: i32 = -32602;
 
@@ -215,9 +219,13 @@ impl ErrorData {
 
 impl RpcError {
     /// The error for a client other than Ciel.
-    pub fn for_others(self) -> RpcError {
+    pub fn for_others(self, t3_code: bool) -> RpcError {
         match self {
             Self::Failed(mut data) => {
+                if t3_code && data.message.contains(LOGIN) {
+                    let sentence = data.message.trim_end_matches('.');
+                    data.message = format!("{sentence}. {IN_T3_CODE}");
+                }
                 data.details = Some(data.message.clone());
                 data.resets_at.clone_from(&data.reset_at);
                 Self::Coded(data)

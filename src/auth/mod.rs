@@ -6,10 +6,12 @@
 //!   `ThreadCredentials` the Responses client asks for tokens.
 //! - `key`: a key route's API key, from the environment or the store.
 //! - `route`: the sign-in of the route a process serves.
+//! - `default_route`: the route of a process that nobody named one for.
 //! - `login`: `cielr login <route>` and `cielr logout <route>` in a terminal, `key_login` for the
 //!   key routes.
 
 pub mod chatgpt;
+pub mod default_route;
 mod jwt;
 pub mod key;
 mod key_login;

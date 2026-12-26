@@ -13,6 +13,14 @@ A small coding-agent harness in Rust. It runs threads on a ChatGPT or a Claude s
 
 It is an experiment, for the author's own machines. Expect it to change without notice.
 
+## Use it in T3 Code
+
+1. Open Settings, Providers, Add provider, then "Set up manually" and "Run a local command".
+2. The command is `cielr`, or the full path of the binary, with the 1 argument `acp`.
+3. Press "Sign in" and pick a subscription or an API key. A Claude Code that is signed in already needs nothing more.
+
+"Manage" switches to another one later. A thread stays with the one it began on. To use 2 at the same time, add cielR a second time with the arguments `acp`, `--route` and the route's id.
+
 ## Try it without Ciel
 
 ```sh

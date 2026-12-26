@@ -135,3 +135,47 @@ fn a_command_that_ends_between_turns_waits_for_the_next_message() {
         assert!(bodies[2].contains("exited with code 0"), "{}", bodies[2]);
     });
 }
+
+/// The `initialize` with which T3 Code asks for the ways to sign in.
+const SIGN_IN_OPENING: &str = r#"{"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":2,"info":{"name":"t3-code-provider-auth","version":"0.0.0"},"capabilities":{"auth":{"terminal":{}},"elicitation":{"url":{}}},"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"session":{"notices":{},"compaction":{}},"auth":{"terminal":true},"elicitation":{"url":{}}},"clientInfo":{"name":"t3-code-provider-auth","version":"0.0.0"}},"id":1073741824,"traceId":"6a08cd0b4340adbfb987d43ffd50cd0d","spanId":"0d130a8f6c443ffe","sampled":true}"#;
+
+#[test]
+fn without_a_route_it_offers_every_sign_in_and_says_where_to_sign_in() {
+    let scratch = Scratch::new();
+    fs::remove_file(scratch.home().join("auth.json")).unwrap();
+    run(LIMIT, async {
+        let server = FakeServer::start(vec![]).await;
+        let mut acp = Acp::start_with(&scratch, &server, json!([])).await;
+        acp.send(&[serde_json::from_str(SIGN_IN_OPENING).unwrap()])
+            .await;
+        let answer = acp.next().await;
+        let methods = answer["result"]["authMethods"].as_array().unwrap();
+        let offered: Vec<_> = (methods.iter())
+            .map(|method| (&method["type"], &method["name"], &method["args"]))
+            .collect();
+        let terminal = json!("terminal");
+        let expected = [
+            ("ChatGPT subscription", "chatgpt"),
+            ("Claude subscription", "claude"),
+            ("OpenAI API key", "openai"),
+            ("Anthropic API key", "anthropic"),
+        ]
+        .map(|(name, route)| (json!(name), json!(["--login", route])));
+        let expected: Vec<_> = (expected.iter())
+            .map(|(name, args)| (&terminal, name, args))
+            .collect();
+        assert_eq!(offered, expected);
+        acp.end().await;
+
+        let mut acp = Acp::start_with(&scratch, &server, json!([])).await;
+        let session = thread(&mut acp, &scratch, json!([]), "full").await;
+        let answer = acp.prompt(3, &session, "Hello.").await;
+        let message = answer["error"]["message"].as_str().unwrap();
+        assert!(message.contains("login chatgpt`"), "{message}");
+        assert!(
+            message.ends_with("`. In T3 Code, sign in under Settings, Providers."),
+            "{message}"
+        );
+        acp.end().await;
+    });
+}

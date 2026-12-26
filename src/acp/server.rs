@@ -67,6 +67,8 @@ pub struct Agent<E: Engine> {
     home: PathBuf,
     homes: Homes,
     route: Route,
+    /// The arguments name the route. Else it is the default one.
+    route_named: bool,
     sessions: RefCell<HashMap<String, Rc<Session<E::Thread>>>>,
     /// The threads that a load, a resume or a delete opens or deletes now. Another one of the same
     /// thread waits.
@@ -91,7 +93,7 @@ impl<E: Engine + 'static> Agent<E> {
         sign_in: Option<SignIn>,
         home: PathBuf,
         homes: Homes,
-        route: Route,
+        (route, route_named): (Route, bool),
     ) -> Agent<E> {
         Agent {
             engine,
@@ -100,6 +102,7 @@ impl<E: Engine + 'static> Agent<E> {
             home,
             homes,
             route,
+            route_named,
             sessions: RefCell::new(HashMap::new()),
             reserved: RefCell::default(),
             freed: Notify::new(),
@@ -249,8 +252,10 @@ impl<E: Engine + 'static> Agent<E> {
                 let client = initialize.client();
                 self.peer.client.set(client);
                 let loads = E::Thread::REPLAYS && !client.ciel;
-                self.peer
-                    .answer(id, initialize_answer(client, loads, self.route));
+                self.peer.answer(
+                    id,
+                    initialize_answer(client, loads, (self.route, self.route_named)),
+                );
                 // After the answer, which must leave within 20 ms of the spawn.
                 let home = self.home.clone();
                 drop(tasks::spawn_blocking(move || {
@@ -921,13 +926,12 @@ fn no_method(name: &str) -> RpcError {
 }
 
 /// The `initialize` answer, in the version 1 shape whatever version was asked for.
-fn initialize_answer(client: Client, load_session: bool, route: Route) -> InitializeResponse {
+fn initialize_answer(
+    client: Client,
+    load_session: bool,
+    (route, route_named): (Route, bool),
+) -> InitializeResponse {
     let ciel = client.ciel;
-    let sign_in = client.terminal_sign_in.then(|| AuthMethod::Terminal {
-        id: route.id().to_owned(),
-        name: format!("Sign in ({})", route.label()),
-        args: vec![SIGN_IN_FLAG.to_owned()],
-    });
     InitializeResponse {
         protocol_version: 1,
         agent_capabilities: AgentCapabilities {
@@ -947,7 +951,10 @@ fn initialize_answer(client: Client, load_session: bool, route: Route) -> Initia
                 ..SessionCapabilities::default()
             },
         },
-        auth_methods: sign_in.into_iter().collect(),
+        auth_methods: match client.terminal_sign_in {
+            true => sign_ins(route, route_named),
+            false => Vec::new(),
+        },
         agent_info: Implementation {
             name: NAME.to_owned(),
             title: match ciel {
@@ -962,6 +969,32 @@ fn initialize_answer(client: Client, load_session: bool, route: Route) -> Initia
             },
         },
     }
+}
+
+/// The sign-ins a client can run in a terminal: that of the route the arguments name, else 1 for
+/// each route, which also makes that route the default.
+#[inline(never)]
+fn sign_ins(route: Route, route_named: bool) -> Vec<AuthMethod> {
+    if route_named {
+        return vec![AuthMethod::Terminal {
+            id: route.id().to_owned(),
+            name: format!("Sign in ({})", route.label()),
+            args: vec![SIGN_IN_FLAG.to_owned()],
+        }];
+    }
+    let routes = [
+        Route::ChatGpt,
+        Route::Claude,
+        Route::OpenAi,
+        Route::Anthropic,
+    ];
+    (routes.iter())
+        .map(|route| AuthMethod::Terminal {
+            id: route.id().to_owned(),
+            name: route.label().to_owned(),
+            args: vec![SIGN_IN_FLAG.to_owned(), route.id().to_owned()],
+        })
+        .collect()
 }
 
 /// The settings of a resumed or forked thread whose log holds none, because it never had a

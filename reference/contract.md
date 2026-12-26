@@ -55,12 +55,14 @@ cielR is bundled with Ciel. The user installs nothing extra.
 
 ## Commands
 
-Every command except `--version`, `login`, `logout` and `sessions` takes `--route <id>`.
+Every command except `--version`, `login`, `logout` and `sessions` takes `--route <id>`. Only `acp` works without it.
 
 | Command | Behavior |
 |---|---|
 | `cielr --version` | Prints `cielr <version>` and exits 0. |
 | `cielr acp --route <id>` | An ACP agent on stdio. One process per Ciel provider session. |
+| `cielr acp` | The same on the default route, for a user who sets cielR up in another client than Ciel. The default is the route of the last `cielr acp --login <route>`, which `<cielR home>/default-route` holds. Without one it is the first that is signed in, of the ChatGPT subscription, the Claude subscription, the OpenAI key and the Anthropic key. A key in the environment does not count here, because nobody chose to pay for cielR with it. When none is signed in, it is ChatGPT. |
+| `cielr acp --login <route>` | `cielr login <route>`, and makes the route the default. When the route is ready and another one was the default, it needs no sign-in, so a Claude Code that is signed in already is enough. A thread stays with the route it began on, so a thread of another route opens only in a `cielr acp --route <id>`. |
 | `cielr status --json --route <id>` | Prints the status document from cielR's cache. It never starts a process and never calls the network. It answers within 50 ms. |
 | `cielr status --json --route <id> --refresh` | Rebuilds the cache first. May start Claude Code and call the network, and may take seconds. Two refreshes at once do the work once. |
 | `cielr skills --json --route <id> --cwd <dir>` | Lists the skills and commands a thread in that folder would have. Reads files only. |
@@ -176,7 +178,7 @@ Ciel sends one `initialize` request that carries `protocolVersion: 2` together w
 | `mcpCapabilities.http` | `true` | Ciel sends its HTTP MCP server. cielR advertises nothing else, because Ciel sends exactly 1 server list: ACP servers when `acp` is true, else HTTP servers, else a stdio bridge. |
 | `promptCapabilities.image` | `true` | |
 | `promptCapabilities.embeddedContext` | `false`, or `true` for another client on a native route | "ACP: a turn" says how a resource reaches the model. |
-| `authMethods` | empty | Ciel's users sign in with `cielr login <route>`. A client with the capability `auth.terminal` gets 1 method of type `terminal`, with `args: ["--login"]`. It adds them to its own arguments, and `cielr acp --route <id> --login` in a terminal does what `cielr login <route>` does. cielR has no `authenticate`. |
+| `authMethods` | empty | Ciel's users sign in with `cielr login <route>`. A client with the capability `auth.terminal` gets 1 method of type `terminal`, with `args: ["--login"]`. It adds them to its own arguments, and `cielr acp --route <id> --login` in a terminal does what `cielr login <route>` does. Without `--route` it gets 4, 1 for each route, with `args: ["--login", "<route>"]`. cielR has no `authenticate`. |
 | `_meta.cielr.wireVersion` | the number in `reference/wire/VERSION` | An integer, the same as in the status document. It says which contract the running process follows. "Wire fixtures" says when it goes up. |
 
 From `mcpServers`, cielR uses the HTTP servers of Ciel, and the HTTP and stdio servers of any other client ("The user's MCP servers"). It ignores any other kind with a warning on stderr.
@@ -218,7 +220,7 @@ cielR works with any ACP client. What a client offers in `initialize` decides wh
 - The mode exists only as a config option. Another client has it as ACP's older session modes too ("ACP: config options"), because some clients, such as Toad, know only those.
 - A list of models that changed while a thread is open is not announced, because Ciel reads the list from `cielr status`. cielR takes a model of the new list there, but Ciel checks a choice against the options it got at `session/new`, `session/resume` or `session/fork`, so its user can pick such a model only after the next activation.
 
-**T3 Code** is a client like any other but for the text of a tool's output, which it shows as plain text and not as markdown. So it gets the text as it is. And it drops everything between the answer to a prompt and the next prompt, so there a background command starts no turn ("ACP: background commands").
+**T3 Code** is a client like any other but for the text of a tool's output, which it shows as plain text and not as markdown. So it gets the text as it is. And it drops everything between the answer to a prompt and the next prompt, so there a background command starts no turn ("ACP: background commands"). An error that names `cielr login` also says where to sign in in T3 Code.
 
 ## ACP: config options
 

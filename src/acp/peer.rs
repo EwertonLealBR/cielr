@@ -57,9 +57,10 @@ impl Peer {
     /// Answers request `id` with an error. `id` is `None` only for a line cielR could not read
     /// an id from.
     pub fn fail(&self, id: Option<RequestId>, error: RpcError) {
-        let error = match self.client.get().ciel {
+        let client = self.client.get();
+        let error = match client.ciel {
             true => error,
-            false => error.for_others(),
+            false => error.for_others(client.t3_code),
         };
         self.line(&ErrorResponse {
             jsonrpc: Version::V2,

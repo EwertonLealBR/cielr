@@ -1,4 +1,4 @@
-//! ACP: `cielr acp --route <id>`, the agent Ciel drives on stdio, and the message types it
+//! ACP: `cielr acp`, the agent Ciel drives on stdio with `--route <id>`, and the message types it
 //! reads and writes against `reference/wire/`.
 //!
 //! The types follow `reference/contract.md`. What Ciel sends is read leniently (unknown fields
@@ -39,6 +39,7 @@ use std::rc::Rc;
 
 pub use agent::{AvailableCommand, CommandInput, ErrorClass};
 
+use crate::auth::default_route;
 use crate::auth::login;
 use crate::auth::route::SignIn;
 use crate::auth::store::Store;
@@ -49,7 +50,7 @@ use crate::limits;
 use crate::model::Api;
 use crate::model::responses::{self, Timing, http_client};
 use crate::prompt::instructions::Homes;
-use crate::status::Route;
+use crate::status::{ClaudeEnv, Route};
 use server::Agent;
 
 #[cfg(test)]
@@ -59,25 +60,32 @@ mod wire_match;
 #[cfg(test)]
 mod wire_tests;
 
-const USAGE: &str = "usage: cielr acp --route <id>";
+const USAGE: &str = "usage: cielr acp [--route <id>]";
 
-/// What a client adds to the arguments when it opens a terminal for the route's sign-in.
+/// What a client adds to the arguments when it opens a terminal for a sign-in, before the route
+/// when the arguments name none.
 const SIGN_IN_FLAG: &str = "--login";
 
 /// `cielr acp` with the arguments after `acp`. Returns when stdin closed and every session
 /// ended.
 pub fn main(args: &[&str]) -> ExitCode {
-    let route = match args {
-        ["--route", route] => *route,
+    let (route, named) = match args {
+        ["--route", route] => (*route, true),
         ["--route", route, SIGN_IN_FLAG] => return login::main(&[route]),
+        [] => (unnamed().id(), false),
+        [SIGN_IN_FLAG, route] if let Some(route) = Route::parse(route) => {
+            return default_route::main(route);
+        }
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
         }
     };
     let served = match (Api::parse(route), Route::parse(route)) {
-        (Some(api), _) => serve(async |home, homes| serve_native(api, home, homes).await),
-        (None, Some(Route::Claude)) => serve(serve_claude),
+        (Some(api), _) => serve(async |home, homes| serve_native(api, named, home, homes).await),
+        (None, Some(Route::Claude)) => {
+            serve(async |home, homes| serve_claude(named, home, homes).await)
+        }
         _ => {
             eprintln!("{NAME} acp: no route {route}");
             return ExitCode::FAILURE;
@@ -90,6 +98,14 @@ pub fn main(args: &[&str]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The route of a process that the arguments name none for.
+#[inline(never)]
+fn unnamed() -> Route {
+    // Without a home folder `serve` fails and says why.
+    let home = identity::home().unwrap_or_default();
+    default_route::read(&home, &ClaudeEnv::from_process())
 }
 
 /// Runs `route` with cielR's folder, in the process's runtime.
@@ -110,7 +126,7 @@ fn serve(route: impl AsyncFnOnce(PathBuf, Homes) -> Result<(), String>) -> Resul
     Ok(())
 }
 
-async fn serve_native(api: Api, home: PathBuf, homes: Homes) -> Result<(), String> {
+async fn serve_native(api: Api, named: bool, home: PathBuf, homes: Homes) -> Result<(), String> {
     let http = http_client().map_err(|error| error.to_string())?;
     let sign_in = SignIn::of(api, Store::new(&home), http.clone());
     let config = native::Config {
@@ -124,12 +140,12 @@ async fn serve_native(api: Api, home: PathBuf, homes: Homes) -> Result<(), Strin
     let engine = Native::new(config, http, move |registration| {
         threads.credentials(registration)
     });
-    let agent = Agent::new(engine, Some(sign_in), home, homes, api.route());
+    let agent = Agent::new(engine, Some(sign_in), home, homes, (api.route(), named));
     Rc::new(agent).serve().await;
     Ok(())
 }
 
-async fn serve_claude(home: PathBuf, homes: Homes) -> Result<(), String> {
+async fn serve_claude(named: bool, home: PathBuf, homes: Homes) -> Result<(), String> {
     let engine = ClaudeCode::new(claude_code::Config {
         home: home.clone(),
         homes: homes.clone(),
@@ -137,7 +153,7 @@ async fn serve_claude(home: PathBuf, homes: Homes) -> Result<(), String> {
         status: Some(home.clone()),
         transcripts: true,
     });
-    let agent = Agent::new(engine, None, home, homes, Route::Claude);
+    let agent = Agent::new(engine, None, home, homes, (Route::Claude, named));
     Rc::new(agent).serve().await;
     Ok(())
 }

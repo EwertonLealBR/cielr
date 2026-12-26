@@ -26,7 +26,7 @@ use crate::identity::{self, NAME};
 use crate::limits;
 use crate::model::Api;
 use crate::model::responses::http_client;
-use crate::status;
+use crate::status::{self, Route};
 
 /// What `cielr login chatgpt` was asked to do.
 #[derive(Debug, PartialEq)]
@@ -52,7 +52,7 @@ fn claude(action: &str, home: &Path, sources: &status::Sources) -> Result<(), St
     if !ended.success() {
         return Err(format!("`claude auth {action}` did not finish."));
     }
-    let cache = status::refresh_changed(home, status::Route::Claude, &claude, sources)?;
+    let cache = status::refresh_changed(home, Route::Claude, &claude, sources)?;
     match (cache.state, action) {
         (status::State::Ready, _) => {
             let plan = cache.plan.unwrap_or_default();
@@ -87,16 +87,28 @@ pub fn main(args: &[&str]) -> ExitCode {
                 );
                 return ExitCode::from(2);
             }
-            in_home(|home| {
-                key_login::login(route, home, &sources)?;
-                refresh_status(route.api(), home, &sources);
-                Ok(())
-            })
+            in_home(|home| sign_in_key(route, home, &sources))
         }
         ["claude"] => in_home(|home| claude("login", home, &sources)),
         _ => return usage(),
     };
     exit_code(ran)
+}
+
+/// `cielr login <route>` with nothing after the route.
+pub fn sign_in_route(home: &Path, route: Route, sources: &status::Sources) -> Result<(), String> {
+    match route {
+        Route::Claude => claude("login", home, sources),
+        Route::ChatGpt => run(Action::SignIn { add: false }, home, sources),
+        Route::OpenAi => sign_in_key(KeyRoute::OpenAi, home, sources),
+        Route::Anthropic => sign_in_key(KeyRoute::Anthropic, home, sources),
+    }
+}
+
+fn sign_in_key(route: KeyRoute, home: &Path, sources: &status::Sources) -> Result<(), String> {
+    key_login::login(route, home, sources)?;
+    refresh_status(route.api(), home, sources);
+    Ok(())
 }
 
 /// Runs `cielr logout` with the arguments after `logout`.
@@ -118,12 +130,12 @@ pub fn logout(args: &[&str]) -> ExitCode {
     exit_code(ran)
 }
 
-fn in_home(work: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+pub fn in_home(work: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
     let home = identity::home().map_err(|e| e.to_string())?;
     work(&home)
 }
 
-fn exit_code(ran: Result<(), String>) -> ExitCode {
+pub fn exit_code(ran: Result<(), String>) -> ExitCode {
     match ran {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {

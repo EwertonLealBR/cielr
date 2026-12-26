@@ -4854,6 +4854,13 @@ impl Acp {
         Acp::launch_on(streams, scratch, "chatgpt", command).await
     }
 
+    /// `start` with `args` after `acp` in place of `--route chatgpt`.
+    async fn start_with(scratch: &Scratch, server: &FakeServer, args: Value) -> Acp {
+        let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+        command.env(TEST_RESPONSES_URL_ENV, server.url());
+        Acp::launch_with(Streams::of_node(), scratch, args, command).await
+    }
+
     /// Runs `command`, this test binary with the environment of `route`, as `cielr acp`.
     async fn launch(scratch: &Scratch, route: &str, command: tokio::process::Command) -> Acp {
         Acp::launch_on(Streams::of_node(), scratch, route, command).await
@@ -4863,6 +4870,15 @@ impl Acp {
         streams: Streams,
         scratch: &Scratch,
         route: &str,
+        command: tokio::process::Command,
+    ) -> Acp {
+        Acp::launch_with(streams, scratch, json!(["--route", route]), command).await
+    }
+
+    async fn launch_with(
+        streams: Streams,
+        scratch: &Scratch,
+        args: Value,
         mut command: tokio::process::Command,
     ) -> Acp {
         let path = std::env::var_os("PATH").unwrap_or_default();
@@ -4879,7 +4895,7 @@ impl Acp {
                 "--quiet",
                 "--nocapture",
             ])
-            .env(ARGS_ENV, json!(["--route", route]).to_string())
+            .env(ARGS_ENV, args.to_string())
             .env(HOME_ENV, scratch.home())
             // `Scratch::fifo` holds cielR with a pipe in place of a file of the project.
             .env("CIELR_TEST_PIPES_WAIT", "1")

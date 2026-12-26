@@ -54,7 +54,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use crate::acp::ErrorClass;
 use crate::approvals::files::NamedChange;
 use crate::approvals::{Mode, ReviewModel, Target, Verdict};
-use crate::identity::DISPLAY_NAME;
+use crate::identity::{DISPLAY_NAME, NAME};
 use crate::limits::{STEERING_QUEUE_MAX_BYTES, STEERING_QUEUE_MAX_MESSAGES};
 use crate::mcp::toolbox::Servers;
 use crate::model::{ModelError, Usage};
@@ -700,8 +700,10 @@ fn of_route(header: &Header, route: &str, action: &str) -> Result<(), session::E
     match header.route == route {
         true => Ok(()),
         false => Err(session::Error::Missing(format!(
-            "session {} is a thread of route {}, which a process of route {route} cannot {action}",
-            header.session_id, header.route
+            "session {} is a thread of route {other}, which a process of route {route} cannot {action}. \
+             `{NAME} acp --route {other}` can",
+            header.session_id,
+            other = header.route
         ))),
     }
 }
