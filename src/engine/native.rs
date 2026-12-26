@@ -183,6 +183,7 @@ struct Shared<C> {
     mcp: HttpClients,
     credentials: CredentialsFor<C>,
     scheduler: Scheduler,
+    t3_code: Cell<bool>,
 }
 
 impl<C: Credentials> Native<C> {
@@ -202,6 +203,7 @@ impl<C: Credentials> Native<C> {
                 mcp: HttpClients::default(),
                 credentials: Box::new(credentials),
                 scheduler: Scheduler::default(),
+                t3_code: Cell::default(),
             }),
         }
     }
@@ -234,7 +236,7 @@ impl<C: Credentials> Native<C> {
             context: ToolContext {
                 cwd,
                 output_dir: paths.out(),
-                commands: tools::background::Commands::default(),
+                commands: tools::background::Commands::new(self.shared.t3_code.get()),
                 parent_output_dirs: history.parent_outputs().to_vec(),
             },
             paths,
@@ -276,6 +278,10 @@ impl<C: Credentials> Native<C> {
 
 impl<C: Credentials> Engine for Native<C> {
     type Thread = NativeThread<C>;
+
+    fn set_t3_code(&self) {
+        self.shared.t3_code.set(true);
+    }
 
     async fn create(&self, thread: NewThread) -> Result<NativeThread<C>, Failure> {
         let (thread, ()) = self.create_planned(|| (Some(thread), ())).await?;
@@ -343,6 +349,7 @@ impl<C: Credentials> Engine for Native<C> {
     ) -> Result<NativeThread<C>, Failure> {
         let config = &self.shared.config;
         let (home, homes) = (config.home.clone(), config.homes.clone());
+        let t3_code = self.shared.t3_code.get();
         let (api, source, turn) = (config.api, source.to_owned(), turn.map(str::to_owned));
         let NewThread {
             id,
@@ -371,7 +378,7 @@ impl<C: Credentials> Engine for Native<C> {
                 ForkCopy::History,
                 interrupted_result,
             )?;
-            let records = fork_records(&history, settings.mode, &homes);
+            let records = fork_records(&history, settings.mode, &homes, t3_code);
             let history = fork::finish(&home, history, records)?;
             Opened::read(history, api, |logged| match logged.model.clone() {
                 Some(model) => Settings {
@@ -698,6 +705,7 @@ fn fork_records(
     history: &History,
     mode: Mode,
     homes: &Homes,
+    t3_code: bool,
 ) -> Result<Vec<Record>, session::Error> {
     let unreadable =
         |error| session::Error::Missing(format!("cannot read the source's session log: {error}"));
@@ -711,7 +719,7 @@ fn fork_records(
             session::Error::Missing(format!("the source's prefix is malformed: {error}"))
         })?;
         let cwd = Path::new(&header.cwd);
-        let prompt = SystemPrompt::read(cwd, homes);
+        let prompt = SystemPrompt::read(cwd, homes).for_client(t3_code);
         body.system_prompt = Cow::Borrowed(prompt.as_str());
         body.not_loaded = prompt.not_loaded().to_vec();
         body.prompt_cache_key = Some(Cow::Borrowed(&header.session_id));
@@ -883,11 +891,14 @@ impl<C: Credentials> NativeThread<C> {
         impl Future<Output = String>,
     ) {
         let (cwd, homes) = (self.context.cwd.clone(), self.shared.config.homes.clone());
+        let t3_code = self.context.commands.t3_code();
         let (sender, prompt) = oneshot::channel();
         let text = tasks::spawn_blocking(move || {
             let _ = sender.send(match tools {
                 ToolSet::None => SystemPrompt::plain(),
-                ToolSet::All | ToolSet::ReadOnly => SystemPrompt::read(&cwd, &homes),
+                ToolSet::All | ToolSet::ReadOnly => {
+                    SystemPrompt::read(&cwd, &homes).for_client(t3_code)
+                }
             });
             environment(&cwd, tools::shell(), SystemTime::now())
         });
@@ -1274,10 +1285,6 @@ impl<C: Credentials> Thread for NativeThread<C> {
             let head = http::Request::new("HEAD", url);
             let _ = timeout(limit, http.send(head, b"")).await;
         }));
-    }
-
-    fn never_wake(&self) {
-        self.context.commands.wait_for_user();
     }
 
     async fn wake_due(&self) {
@@ -1830,7 +1837,8 @@ impl<C: Credentials, S: Sink> Turn<'_, C, S> {
             environment = Some(self.uninterrupted(text).await);
             let prompt = prompt.await.expect("the prompt's reader sends it");
             let mcp = stored_offers(&new, |_, _| true);
-            let prefix = prefix_body(&want, &prompt, thread.paths.id(), mcp);
+            let t3_code = thread.context.commands.t3_code();
+            let prefix = prefix_body(&want, &prompt, thread.paths.id(), mcp, t3_code);
             records.push(Record::Prefix(prefix));
             in_prefix = new;
             logged.model = Some(want.model.clone());

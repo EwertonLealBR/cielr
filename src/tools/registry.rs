@@ -1,12 +1,14 @@
 //! The tool list the model sees, in one fixed order, and the scheduler that runs one model
 //! answer's calls.
 
+use std::borrow::Cow;
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::task::Poll;
 
 use tokio::sync::Semaphore;
 
+use super::background::IN_T3_CODE;
 use crate::limits;
 
 /// Which tool a [`Tool`] is. The engine matches on it where a tool needs special handling.
@@ -39,6 +41,26 @@ pub struct Tool {
     pub read_only: bool,
     /// The ACP tool call `kind` (`reference/contract.md`, "Tool calls").
     pub kind: &'static str,
+}
+
+/// What the description of `bash` says of a background command's end.
+const NOTICE: &str = "You get a notice when it ends, so never wait or poll for it.";
+
+impl Tool {
+    /// `description` as the model gets it.
+    pub fn described(&self, t3_code: bool) -> Cow<'static, str> {
+        match t3_code && self.id == ToolId::Bash {
+            false => self.description.into(),
+            true => (self.description)
+                .replace(
+                    NOTICE,
+                    &format!(
+                        "You get a notice when it ends during your turn, so never wait or poll for it. {IN_T3_CODE}"
+                    ),
+                )
+                .into(),
+        }
+    }
 }
 
 /// Every tool, in the fixed order requests list them. The numbers in the descriptions are the

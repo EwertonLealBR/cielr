@@ -70,6 +70,10 @@ use crate::tools::{Content, Input, MOVED, Tool, ToolOutput, UNREACHABLE};
 pub trait Engine {
     type Thread: Thread;
 
+    /// The client is T3 Code. No thread opened from here on wakes, since T3 Code drops a turn that
+    /// no prompt started.
+    fn set_t3_code(&self);
+
     /// A new thread with only its header written (`session/new`). Its system prompt is read
     /// at its first prompt.
     async fn create(&self, thread: NewThread) -> Result<Self::Thread, Failure>;
@@ -186,9 +190,6 @@ pub trait Thread {
     /// A prompt is likely soon (`_cielr/prewarm`): open the provider connection, or start
     /// Claude Code.
     fn prewarm(&self);
-
-    /// The client drops a turn no prompt started: `wake_due` never completes from here on.
-    fn never_wake(&self);
 
     /// Completes once an idle thread should wake: a background command ended by itself
     /// `limits::BACKGROUND_WAKE_WAIT` ago, no turn runs, no turn since told the model, and the

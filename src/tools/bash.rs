@@ -77,7 +77,7 @@ pub async fn run(
     }
     let timeout = timeout.unwrap_or(BASH_DEFAULT_TIMEOUT);
     let output_path = output_path(&ctx.output_dir, call_id);
-    let (command, _command_file) = command(&args.command, &ctx.cwd, &output_path).await?;
+    let (command, _command_file) = command(&args.command, ctx, &output_path).await?;
     let mut child = match proc::spawn(command) {
         Ok(child) => child,
         Err(error) => return Err(could_not_start(error, &ctx.cwd).await),
@@ -169,15 +169,24 @@ fn time_limit(args: &Args) -> Result<Option<Duration>, String> {
 /// the command ended.
 pub async fn command(
     script: &str,
-    cwd: &Path,
+    ctx: &ToolContext,
     output_path: &Path,
 ) -> Result<(Command, CommandFile), String> {
     let (mut command, file) = shell::command(script, output_path).await?;
     command
-        .current_dir(cwd)
+        .current_dir(&ctx.cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if ctx.commands.t3_code() {
+        // Its tools come over MCP, where cielR asks before a call.
+        let names = std::env::vars_os().map(|(name, _)| name);
+        names
+            .filter(|name| name.to_str().is_some_and(proc::is_t3_session_env))
+            .for_each(|name| {
+                command.env_remove(name);
+            });
+    }
     Ok((command, file))
 }
 

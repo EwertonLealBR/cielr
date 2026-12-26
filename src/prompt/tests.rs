@@ -91,6 +91,9 @@ fn project_files_go_from_the_repository_root_down_to_the_cwd() {
 
     assert_eq!(texts(&prompt), ["root", "a", "c"]);
     assert!(prompt.as_str().starts_with(BASE.trim_end()));
+    let files = instructions(prompt.as_str()).map(str::to_owned);
+    let in_t3_code = prompt.for_client(true);
+    assert_eq!(instructions(in_t3_code.as_str()), files.as_deref());
 }
 
 #[test]

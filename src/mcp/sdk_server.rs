@@ -256,11 +256,11 @@ impl ToolList {
 }
 
 /// The `tools/list` result that offers cielR's own `tools`, each always loaded.
-pub fn tool_list(tools: impl IntoIterator<Item = &'static Tool>) -> Box<RawValue> {
+pub fn tool_list(tools: impl IntoIterator<Item = &'static Tool>, t3_code: bool) -> Box<RawValue> {
     let tools = tools.into_iter().map(|tool| {
         raw(&Offered {
             name: tool.name.into(),
-            description: tool.description,
+            description: &tool.described(t3_code),
             input_schema: Cow::Borrowed(
                 serde_json::from_str(tool.parameters).expect("tool schemas are JSON"),
             ),

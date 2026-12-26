@@ -392,7 +392,8 @@ impl<C: Credentials, S: Sink> Turn<'_, C, S> {
                 let kept = stored_offers(offers, in_prefix);
                 let found = stored_offers(offers, |namespace, name| !in_prefix(namespace, name));
                 let id = thread.paths.id();
-                let prefix = prefix_body(&settings, &system_prompt, id, kept);
+                let t3_code = thread.context.commands.t3_code();
+                let prefix = prefix_body(&settings, &system_prompt, id, kept, t3_code);
                 (prefix, tools_offered(&found))
             })
         };

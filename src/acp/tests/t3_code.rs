@@ -6,6 +6,7 @@ use super::others::printed;
 use super::*;
 use crate::acp::client::InitializeRequest;
 use crate::mcp::testkit::stdio_entry;
+use crate::tools::background::IN_T3_CODE;
 
 const OPENING: &str = r#"{"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":2,"info":{"name":"t3-code","version":"0.0.0"},"capabilities":{"session":{"promptSuggestions":{}},"elicitation":{"form":{},"url":{}}},"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"session":{"promptSuggestions":{},"notices":{},"compaction":{}},"plan":{},"elicitation":{"form":{},"url":{}}},"clientInfo":{"name":"t3-code","version":"0.0.0"}},"id":1073741824,"traceId":"03921ceebeb5cdd9ee73bc96d02264bf","spanId":"efb80e9603213073","sampled":true}"#;
 
@@ -132,7 +133,14 @@ fn a_command_that_ends_between_turns_waits_for_the_next_message() {
         acp.end().await;
         let bodies = model_bodies(&server);
         assert_eq!(bodies.len(), 3);
-        assert!(bodies[1].contains("only with the user's next message"));
+        let told = |body: &str| body.matches(IN_T3_CODE).count();
+        assert_eq!(
+            told(&bodies[0]),
+            2,
+            "the prompt and the description of bash"
+        );
+        assert_eq!(told(&bodies[1]), 3, "and the result");
+        assert!(!bodies[0].contains("you get a notice when one ends, also after"));
         assert!(bodies[2].contains("exited with code 0"), "{}", bodies[2]);
     });
 }
@@ -226,5 +234,25 @@ fn a_projects_server_is_not_asked_about_and_the_user_hears_where_to_add_it() {
         let told = &model_bodies(&server)[1];
         assert!(told.contains(own.trim_matches('"')), "{told}");
         assert!(!starts.exists());
+    });
+}
+
+#[test]
+fn a_command_does_not_get_its_token() {
+    let scratch = Scratch::new();
+    run(LIMIT, async {
+        let command = "echo \"[$T3_ACP_MCP_AUTHORIZATION][$T3CODE_THREAD_ID]\"";
+        let server = FakeServer::start(vec![call_reply(command), text_reply("Done.")]).await;
+        let mut cielr = tokio::process::Command::new(std::env::current_exe().unwrap());
+        cielr
+            .env(TEST_RESPONSES_URL_ENV, server.url())
+            .env("T3_ACP_MCP_AUTHORIZATION", "Bearer own")
+            .env("T3CODE_THREAD_ID", "thread");
+        let mut acp = Acp::launch(&scratch, "chatgpt", cielr).await;
+        let session = thread(&mut acp, &scratch, json!([]), "full").await;
+        acp.prompt(3, &session, "Run it.").await;
+        acp.end().await;
+        let told = &model_bodies(&server)[1];
+        assert!(told.contains("[][thread]"), "{told}");
     });
 }

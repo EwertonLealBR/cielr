@@ -18,10 +18,10 @@
 //! [`Commands::waking`] is what an idle thread wakes for, and [`Commands::quiet`] ends that. A
 //! command the user stops ([`Commands::stop_for_user`]) never wakes it.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::future::pending;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -52,6 +52,10 @@ pub struct Args {
     pub task_id: String,
 }
 
+/// What the model has to know of a background command in T3 Code ("T3 Code" in
+/// `reference/contract.md`).
+pub const IN_T3_CODE: &str = "When it ends after your turn, you hear of it only with the user's next message. T3 Code stops it once the thread is idle for 2 minutes, unless it listens on a port. So run what you need the result of in the foreground.";
+
 /// The background commands of one thread. A clone is the same commands.
 #[derive(Debug, Clone, Default)]
 pub struct Commands(Arc<Shared>);
@@ -64,7 +68,7 @@ struct Shared {
     changed: Notify,
     /// The foreground commands that left processes running, each with its process group.
     left: Mutex<Vec<(u32, String)>>,
-    waits_for_user: AtomicBool,
+    t3_code: bool,
 }
 
 #[derive(Debug)]
@@ -142,6 +146,13 @@ impl Exit {
 }
 
 impl Commands {
+    pub fn new(t3_code: bool) -> Commands {
+        Commands(Arc::new(Shared {
+            t3_code,
+            ..Shared::default()
+        }))
+    }
+
     /// Starts `script` and returns the call's result. Without a `timeout` it may run for as long
     /// as the thread is open.
     pub(super) async fn start(
@@ -153,7 +164,7 @@ impl Commands {
     ) -> Result<ToolOutput, String> {
         self.check_room()?;
         let path = output_path(&ctx.output_dir, call_id);
-        let (command, command_file) = bash::command(script, &ctx.cwd, &path).await?;
+        let (command, command_file) = bash::command(script, ctx, &path).await?;
         let file = OutputFile::open(&ctx.output_dir, &path).await?;
         // Another call may have started one meanwhile. Nothing waits from here on.
         self.check_room()?;
@@ -163,12 +174,11 @@ impl Commands {
         };
         let task_id = new_task_id();
         let (written, stop) = (Arc::default(), CancelSignal::default());
-        let notice = match self.waits_for_user() {
-            false => "You get a notice when it ends.",
-            true => {
-                "It starts no turn when it ends: after your answer you hear of its end only with the \
-                 user's next message. So run what you need the result of in the foreground."
-            }
+        let notice = match self.t3_code() {
+            false => "You get a notice when it ends.".into(),
+            true => Cow::Owned(format!(
+                "You get a notice when it ends during this turn. {IN_T3_CODE}"
+            )),
         };
         let mut text = format!(
             "Started background command {task_id}. {notice} Its output goes to {}",
@@ -464,13 +474,9 @@ impl Commands {
         })
     }
 
-    /// No exit ever starts a turn: the model hears of it with the user's next message.
-    pub fn wait_for_user(&self) {
-        self.0.waits_for_user.store(true, Ordering::Relaxed);
-    }
-
-    pub fn waits_for_user(&self) -> bool {
-        self.0.waits_for_user.load(Ordering::Relaxed)
+    /// Whether the client is T3 Code.
+    pub fn t3_code(&self) -> bool {
+        self.0.t3_code
     }
 
     /// No exit so far wakes the thread any more. The next turn tells of them.

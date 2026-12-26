@@ -298,7 +298,7 @@ pub async fn wake_due(
             log_exits().await;
         }
         let due = waking()
-            .filter(|_| !commands.waits_for_user())
+            .filter(|_| !commands.t3_code())
             .map(|ended| wakes.due(ended));
         if due.is_some_and(|due| due <= Instant::now()) {
             return;

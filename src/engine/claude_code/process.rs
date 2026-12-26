@@ -642,13 +642,13 @@ pub async fn report(claude: &ClaudeEnv, cwd: &Path) -> Result<Report, StartError
         session: SessionFlags::New(String::new()),
         prefix: Prefix {
             system_prompt: String::new(),
-            tools: sdk_server::tool_list([]),
+            tools: sdk_server::tool_list([], false),
             own_tools: false,
             cwd: None,
             replaces: false,
             not_loaded: Vec::new(),
         },
-        tools: sdk_server::tool_list([]),
+        tools: sdk_server::tool_list([], false),
         transcript: false,
         used_so_far: Usage::default(),
     };

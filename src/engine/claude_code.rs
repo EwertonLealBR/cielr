@@ -138,6 +138,7 @@ struct Shared {
     config: Config,
     mcp: HttpClients,
     scheduler: Scheduler,
+    t3_code: Cell<bool>,
 }
 
 impl ClaudeCode {
@@ -147,6 +148,7 @@ impl ClaudeCode {
                 config,
                 mcp: HttpClients::default(),
                 scheduler: Scheduler::default(),
+                t3_code: Cell::default(),
             }),
         }
     }
@@ -177,7 +179,7 @@ impl ClaudeCode {
                 cwd,
                 output_dir: paths.out(),
                 parent_output_dirs: history.parent_outputs().to_vec(),
-                commands: Commands::default(),
+                commands: Commands::new(self.shared.t3_code.get()),
             },
             paths,
             log: Arc::new(Mutex::new(Log {
@@ -226,6 +228,10 @@ impl ClaudeCode {
 
 impl Engine for ClaudeCode {
     type Thread = ClaudeThread;
+
+    fn set_t3_code(&self) {
+        self.shared.t3_code.set(true);
+    }
 
     async fn create(&self, thread: NewThread) -> Result<ClaudeThread, Failure> {
         let header = Header {
@@ -440,12 +446,14 @@ impl Inner {
         })?;
         let (cwd, homes) = (self.context.cwd.clone(), self.shared.config.homes.clone());
         let offered = self.state.borrow().want.tools;
-        let tools = sdk_server::tool_list(TOOLS.iter().filter(|tool| match offered {
+        let own = TOOLS.iter().filter(|tool| match offered {
             ToolSet::All => true,
             // `bash_output` has nothing to read without `bash`.
             ToolSet::ReadOnly => tool.read_only && tool.id != ToolId::BashOutput,
             ToolSet::None => false,
-        }));
+        });
+        let t3_code = self.context.commands.t3_code();
+        let tools = sdk_server::tool_list(own, t3_code);
         let tools = (self.mcp).with_offers(|offers| sdk_server::with_search(&tools, offers));
         blocking(move || {
             let folder = Some(cwd.to_string_lossy().into_owned());
@@ -455,7 +463,9 @@ impl Inner {
             };
             let prompt = match offered {
                 ToolSet::None => SystemPrompt::plain(),
-                ToolSet::All | ToolSet::ReadOnly => SystemPrompt::read(&cwd, &homes),
+                ToolSet::All | ToolSet::ReadOnly => {
+                    SystemPrompt::read(&cwd, &homes).for_client(t3_code)
+                }
             };
             let system_prompt = prompt.as_str().to_owned();
             let not_loaded = prompt.not_loaded().to_vec();
@@ -1016,10 +1026,6 @@ impl Thread for ClaudeThread {
 
     async fn compact(&self, instructions: Option<&str>, sink: &impl Sink) -> Ended {
         self.0.turn(Work::Compact(instructions), sink).await
-    }
-
-    fn never_wake(&self) {
-        self.0.context.commands.wait_for_user();
     }
 
     async fn wake_due(&self) {

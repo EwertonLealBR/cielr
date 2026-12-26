@@ -33,6 +33,7 @@ use crate::limits::{
     INSTRUCTION_FILE_MAX_BYTES, INSTRUCTION_FILES_MAX_BYTES, SKILLS_LIST_MAX_BYTES,
 };
 use crate::mcp::warn;
+use crate::tools::background::IN_T3_CODE;
 
 /// Why `guard` keeps a file from loading.
 const WHY_NOT_LOADED: &str = "Such a file may not lead to private data, or out of the project to a file whose name does not end in .md.";
@@ -55,6 +56,10 @@ pub fn not_loaded_notice(
 
 /// The base prompt every native-route thread starts with.
 const BASE: &str = include_str!("base.md");
+
+/// What the base prompt says of a background command's end.
+const NOTICE: &str =
+    "you get a notice when one ends, also after your turn, so never sleep or poll for it.";
 
 /// A thread's system prompt, as the exact text the engine sends and the session log keeps.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,6 +113,14 @@ impl SystemPrompt {
         SystemPrompt::frozen(include_str!("plain.md").trim_end().to_owned())
     }
 
+    /// The prompt for a thread in T3 Code, when that is the client.
+    pub fn for_client(mut self, t3_code: bool) -> SystemPrompt {
+        if t3_code {
+            self.text = in_t3_code(&self.text);
+        }
+        self
+    }
+
     pub fn as_str(&self) -> &str {
         &self.text
     }
@@ -118,10 +131,19 @@ impl SystemPrompt {
     }
 }
 
+/// A prompt that starts with the base prompt, with what T3 Code does with background commands.
+fn in_t3_code(prompt: &str) -> String {
+    let notice = format!(
+        "you get a notice when one ends during your turn, so never sleep or poll for it. {IN_T3_CODE}"
+    );
+    prompt.replacen(NOTICE, &notice, 1)
+}
+
 /// The instruction files' part of a system prompt `SystemPrompt::read` built, as the Auto
 /// reviewer gets it. `None` for a prompt without files, or one built from another base prompt.
 pub fn instructions(system_prompt: &str) -> Option<&str> {
-    let rest = system_prompt.strip_prefix(BASE.trim_end())?;
+    let rest = (system_prompt.strip_prefix(BASE.trim_end()))
+        .or_else(|| system_prompt.strip_prefix(&*in_t3_code(BASE.trim_end())))?;
     let files = rest.split("\n\n<skills>\n").next().unwrap_or(rest).trim();
     (!files.is_empty()).then_some(files)
 }

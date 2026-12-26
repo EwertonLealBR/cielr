@@ -255,6 +255,9 @@ impl<E: Engine + 'static> Agent<E> {
                 self.initialized.set(true);
                 let client = initialize.client();
                 self.peer.client.set(client);
+                if client.t3_code {
+                    self.engine.set_t3_code();
+                }
                 let loads = E::Thread::REPLAYS && !client.ciel;
                 self.peer.answer(
                     id,
@@ -843,9 +846,6 @@ impl<E: Engine + 'static> Agent<E> {
     }
 
     fn open(self: &Rc<Self>, thread: E::Thread, route: RouteRead) -> Rc<Session<E::Thread>> {
-        if self.peer.client.get().t3_code {
-            thread.never_wake();
-        }
         let session = Rc::new(Session::new(Activation {
             peer: self.peer.clone(),
             thread,

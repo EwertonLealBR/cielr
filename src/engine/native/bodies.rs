@@ -586,6 +586,7 @@ pub(super) fn prefix_body(
     system_prompt: &SystemPrompt,
     cache_key: &str,
     mcp: Vec<StoredNamespace>,
+    t3_code: bool,
 ) -> Box<RawValue> {
     let offered: Vec<StoredFunction> = TOOLS
         .iter()
@@ -597,7 +598,7 @@ pub(super) fn prefix_body(
         })
         .map(|tool| StoredFunction {
             name: Cow::Borrowed(tool.name),
-            description: Cow::Borrowed(tool.description),
+            description: tool.described(t3_code),
             parameters: Cow::Borrowed(
                 serde_json::from_str(tool.parameters).expect("tool schemas are JSON"),
             ),
