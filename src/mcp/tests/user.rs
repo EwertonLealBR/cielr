@@ -567,16 +567,25 @@ fn a_clients_server_may_get_t3_codes_token_and_no_provider_key() {
 fn t3_codes_server_gives_each_thread_its_own_tools_and_starts_once_there() {
     run(LIMIT, async {
         let place = Place::new();
+        let bridged = place.0.path("bridged");
         let thread = async |token: &str, tool: &str| {
             let mut entry = stdio_entry(&place.starts());
             entry["env"]["T3_ACP_MCP_AUTHORIZATION"] = token.into();
+            entry["env"]["T3_ACP_MCP_ENDPOINT"] = "http://127.0.0.1:1/mcp".into();
             entry["env"][LISTED_ENV] = tool.into();
+            let mut signed_in = stdio_entry(&bridged);
+            signed_in["env"]["T3_ACP_MCP_ENDPOINT"] = "http://127.0.0.1:1/mcp/up/linear".into();
+            signed_in["env"][LISTED_ENV] = "none".into();
             let toolbox = Toolbox::new(HttpClients::default(), TIMING);
             toolbox.use_folders(Folders {
                 home: place.home(),
                 cwd: place.project(),
             });
-            toolbox.activate(Servers::Client(vec![("t3-code".to_owned(), entry)]));
+            let sent = vec![
+                ("t3-code".to_owned(), entry),
+                ("linear".to_owned(), signed_in),
+            ];
+            toolbox.activate(Servers::Client(sent));
             toolbox.offer(toolbox.connect().await);
             toolbox
         };
@@ -590,6 +599,9 @@ fn t3_codes_server_gives_each_thread_its_own_tools_and_starts_once_there() {
         assert_eq!(output_text(&output), "ran echo");
         let running = starts(&place.starts());
         assert_eq!(running.len(), 2, "once in each thread");
+        for pid in starts(&bridged) {
+            gone(pid).await;
+        }
         first.close().await;
         second.close().await;
         for pid in running {

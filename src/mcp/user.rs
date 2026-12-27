@@ -5,7 +5,7 @@
 //! model's context nothing before that. A search reads a stdio server's tools from the list
 //! kept of its last start. Without one it starts the server, lists, and stops it. The child
 //! of the thread starts at the first call to one of its tools, and that start refreshes the
-//! list. The server a client gives the thread's token to keeps running from the first search on.
+//! list. T3 Code's own server keeps running from the thread's first search on.
 //! An HTTP server is listed by each search.
 //!
 //! `allow` comes before both. It asks the user about each server of a project's file that they
@@ -116,7 +116,7 @@ pub struct UserServer {
     folders: Folders,
     key: String,
     list: String,
-    is_of_thread: bool,
+    is_t3_codes: bool,
     question: Option<String>,
     allowed: Cell<Allowed>,
     definitions: RefCell<HashMap<String, Definition>>,
@@ -148,7 +148,7 @@ pub async fn read(
             target,
             key,
             list,
-            is_of_thread,
+            is_t3_codes,
             question,
         } = entry;
         if let Some(known) = known.iter().find(|known| known.key == key) {
@@ -173,7 +173,7 @@ pub async fn read(
             folders: folders.clone(),
             key,
             list,
-            is_of_thread,
+            is_t3_codes,
             allowed: Cell::new(match question {
                 Some(_) => Allowed::Unasked,
                 None => Allowed::Yes,
@@ -390,7 +390,7 @@ impl UserServer {
         let stop = stopped.then(|| StopOnDrop(&self.client));
         let tools = self.list().await?;
         // No later thread can use its list, so a stop would only start it twice in this one.
-        if self.is_of_thread {
+        if self.is_t3_codes {
             std::mem::forget(stop);
         }
         Ok(tools)

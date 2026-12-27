@@ -66,8 +66,8 @@ pub struct Entry {
     pub key: String,
     /// The file of its tool list, the same for every `key` the server ever has.
     pub list: String,
-    /// Whether it holds T3 Code's token for the thread, so that no other thread can use its list.
-    pub is_of_thread: bool,
+    /// Whether it is T3 Code's own server, which gives each thread a list of its own.
+    pub is_t3_codes: bool,
     /// Set for a server of a project's file: what starting it would do.
     pub question: Option<String>,
 }
@@ -281,7 +281,7 @@ fn entry(
     let kind = fields.kind.as_deref();
     // What the entry does with the variables it reads.
     let (gives, to);
-    let mut is_of_thread = false;
+    let mut is_t3_codes = false;
     let target = match (kind, &fields.command, &fields.url) {
         (None | Some("stdio"), Some(command), _) => {
             let words = [command].into_iter().chain(&fields.args);
@@ -297,7 +297,9 @@ fn entry(
             // T3 Code gives its own server the thread's token there.
             let from_client = matches!(scope, Scope::Client { .. });
             let takes = |name: &str| from_client && is_t3_session_env(name);
-            is_of_thread = fields.env.keys().any(|name| takes(name));
+            // One the user signed in to in T3 Code comes the same way, from `<address>/up/<name>`.
+            let address = fields.env.get("T3_ACP_MCP_ENDPOINT");
+            is_t3_codes = address.is_some_and(|address| !address.contains("/up/"));
             let mut set = fields.env.keys();
             if let Some(name) = set.find(|name| is_withheld(name) && !takes(name)) {
                 return Err(format!("no MCP server gets the variable {name}"));
@@ -383,7 +385,7 @@ fn entry(
         target,
         key: hash(&json!([scope, name, value]).to_string()),
         list: hash(&json!([scope, name]).to_string()),
-        is_of_thread,
+        is_t3_codes,
         question: project.then_some(question),
     })
 }
