@@ -1,5 +1,3 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
-
 # cielR
 
 A small coding-agent harness in Rust. It runs threads on a ChatGPT or a Claude subscription, and [Ciel](https://github.com/ashx-j/ciel) drives it over ACP on stdio. One process serves one route.
