@@ -492,16 +492,18 @@ For these calls an `allow_always` lets only that one call run, and the next one 
 - The model gets the content blocks. The field decides what the reviewer sees, and what a compaction keeps. With `"user"` it keeps `text`, and a note when the prompt has images. With `"other"` it keeps only the thread's first message, since that states the task, marked as sent by an agent or a feature and not by the user. When `"other"` has no `text`, it keeps nothing of the message.
 - A `request` without `from`, or with a field of the wrong type, fails the prompt as invalid params. Without `request`, or with `null`, cielR falls back to the rules below.
 
-**Without `request`,** cielR reads what the user typed out of each text content block as Ciel sent it. A message the Ciel server wrote itself has no mark there, so cielR takes it for the user's. Paths are in Ciel's repo.
+**Without `request`,** cielR reads what the user typed out of each text content block as Ciel or T3 Code sent it. Paths are in Ciel's repo.
 
 - A block that starts with `<external_` (app context, `packages/provider-acp/src/server/adapter.ts:194`) or `<runtime_info>` (`packages/provider-core/src/server/runtimeInstructions.ts:38`) holds nothing the user typed.
 - In a block with a leading `<user_request>`, only the text up to the last `</user_request>` counts (`orchestrationInstructions.ts:113`).
 - With history or notes in front, the user's text follows the line `User message:` (`apps/server/src/orchestration-v2/ContextHandoffDelivery.ts:26`).
-- The user's text ends at the first `<t3_context version="1">`, `<assistant_citations>`, `[Attached ` or output instruction that starts a paragraph (`packages/shared/src/composerContextReferences.ts:432`, `packages/shared/src/assistantCitations.ts:173`, `packages/provider-core/src/server/attachmentPrompt.ts:178`, `apps/server/src/orchestration-v2/runOutput.ts:49`).
+- The user's text ends at the first `<t3_context version="1">`, `<assistant_citations>`, `[Attached ` or output instruction that starts a paragraph (`packages/shared/src/composerContextReferences.ts:432`, `packages/shared/src/assistantCitations.ts:173`, `packages/provider-core/src/server/attachmentPrompt.ts:178`, `apps/server/src/orchestration-v2/runOutput.ts:49`). It also ends where T3 Code joins the message of an agent or a guest to it. A message with an output instruction is not the user's, because a program started that turn, such as a workflow.
 - A message whose first line says an agent, a scheduled task or a Ciel tool sent it (`withMessageSenderNote`, `packages/contracts/src/orchestrationV2.ts:694`) is not the user's.
-- When `User message:` stands in the text twice, or after attached context, cielR cannot tell which one Ciel wrote and takes none of the block as typed.
+- A message that T3 Code writes by itself is not the user's either, also when it quotes an approval. cielR knows these by how they start and by a phrase they always hold (`T3_CODE_TEXTS` in `src/acp/typed.rs`): the result or the question of a delegated task, news of a watched pull request, the end of a thread the agent launched, a message to another thread that may not have arrived, the answer to a request to link a machine, a failed move to another machine, a guest's message, and the continuation after a restart or a usage limit. A user who types such a start gives no permission with that message.
+- Three kinds of messages have no mark in T3 Code, so cielR takes them for the user's: the prompt of a workflow's step without an output instruction, a message of an agent or a scheduled task that starts with `/` or with a skill such as `$review`, and an answer to a question that T3 Code sends on as a message, which it does not do for cielR's forms.
+- When `User message:` stands in the text twice, after attached context, or after the message of an agent or a guest, cielR cannot tell which one Ciel wrote and takes none of the block as typed.
 
-A change of these shapes in Ciel has to change `src/acp/typed.rs` too.
+A change of these shapes in Ciel or T3 Code has to change `src/acp/typed.rs` too.
 
 What Ciel does with a request is Ciel's policy (`packages/provider-acp/src/server/clientPolicy.ts:105-194`). The flavor in `CIEL-PLAN.md` maps Ciel's runtime modes to cielR's modes, and in Auto it shows every request cielR sends to the user, because cielR has already let every call run that needs no decision of the user.
 
