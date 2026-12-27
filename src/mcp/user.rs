@@ -5,7 +5,8 @@
 //! model's context nothing before that. A search reads a stdio server's tools from the list
 //! kept of its last start. Without one it starts the server, lists, and stops it. The child
 //! of the thread starts at the first call to one of its tools, and that start refreshes the
-//! list. An HTTP server is listed by each search.
+//! list. The server a client gives the thread's token to keeps running from the first search on.
+//! An HTTP server is listed by each search.
 //!
 //! `allow` comes before both. It asks the user about each server of a project's file that they
 //! have not approved, and one they did not is neither started nor contacted.
@@ -115,7 +116,7 @@ pub struct UserServer {
     folders: Folders,
     key: String,
     list: String,
-    tools_key: String,
+    is_of_thread: bool,
     question: Option<String>,
     allowed: Cell<Allowed>,
     definitions: RefCell<HashMap<String, Definition>>,
@@ -147,7 +148,7 @@ pub async fn read(
             target,
             key,
             list,
-            tools_key,
+            is_of_thread,
             question,
         } = entry;
         if let Some(known) = known.iter().find(|known| known.key == key) {
@@ -172,7 +173,7 @@ pub async fn read(
             folders: folders.clone(),
             key,
             list,
-            tools_key,
+            is_of_thread,
             allowed: Cell::new(match question {
                 Some(_) => Allowed::Unasked,
                 None => Allowed::Yes,
@@ -380,14 +381,19 @@ impl UserServer {
         let stopped = self.client.is_stopped_child();
         if stopped {
             let home = self.folders.home.clone();
-            let (list, key) = (self.list.clone(), self.tools_key.clone());
+            let (list, key) = (self.list.clone(), self.key.clone());
             if let Some(tools) = blocking(move || config::listed(&home, &list, &key)).await {
                 self.keep_definitions(&tools);
                 return Ok(tools);
             }
         }
-        let _stop = stopped.then(|| StopOnDrop(&self.client));
-        self.list().await
+        let stop = stopped.then(|| StopOnDrop(&self.client));
+        let tools = self.list().await?;
+        // No later thread can use its list, so a stop would only start it twice in this one.
+        if self.is_of_thread {
+            std::mem::forget(stop);
+        }
+        Ok(tools)
     }
 
     /// Lists the server's tools, and keeps those of a child for the next session.
@@ -420,7 +426,7 @@ impl UserServer {
             return Ok(tools);
         }
         let home = self.folders.home.clone();
-        let (list, key) = (self.list.clone(), self.tools_key.clone());
+        let (list, key) = (self.list.clone(), self.key.clone());
         Ok(blocking(move || {
             config::keep_list(&home, &list, &key, &tools);
             tools

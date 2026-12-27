@@ -15,8 +15,8 @@ use crate::approvals::Owner;
 use crate::http;
 use crate::limits::{MCP_ANSWERS_AT_ONCE, MCP_QUESTION_MAX_CHARS, MCP_SERVERS_MAX};
 use crate::mcp::config::{Entry, Target, read};
-use crate::mcp::testkit::{GIVEN_ENV, SIGNED_OUT_ENV, starts, stdio_entry};
-use crate::mcp::toolbox::{Call, Found, SEARCH, Toolbox};
+use crate::mcp::testkit::{GIVEN_ENV, LISTED_ENV, starts, stdio_entry};
+use crate::mcp::toolbox::{Call, Found, SEARCH, Servers, Toolbox};
 use crate::mcp::user::{Approvals, FIND_TOOLS, Folders};
 use crate::tools::test_support::Scratch;
 use crate::tools::user::{Given, Question, Reply};
@@ -564,17 +564,38 @@ fn a_clients_server_may_get_t3_codes_token_and_no_provider_key() {
 }
 
 #[test]
-fn t3_codes_server_keeps_its_tool_list_in_another_thread() {
-    let place = Place::new();
-    let entry = |token: &str, exposure: &str| {
-        let env = json!({"T3_ACP_MCP_AUTHORIZATION": token, "T3_ACP_MCP_TOOL_EXPOSURE": exposure});
-        let entry = json!({"command": "x", "env": env});
-        sent(&place, &[("t3-code", entry)]).remove(0)
-    };
-    let first = entry("a", "deferred-proxy");
-    let other_thread = entry("b", "deferred-proxy");
-    assert!(first.key != other_thread.key && first.tools_key == other_thread.tools_key);
-    assert!(first.tools_key != entry("a", "").tools_key);
+fn t3_codes_server_gives_each_thread_its_own_tools_and_starts_once_there() {
+    run(LIMIT, async {
+        let place = Place::new();
+        let thread = async |token: &str, tool: &str| {
+            let mut entry = stdio_entry(&place.starts());
+            entry["env"]["T3_ACP_MCP_AUTHORIZATION"] = token.into();
+            entry["env"][LISTED_ENV] = tool.into();
+            let toolbox = Toolbox::new(HttpClients::default(), TIMING);
+            toolbox.use_folders(Folders {
+                home: place.home(),
+                cwd: place.project(),
+            });
+            toolbox.activate(Servers::Client(vec![("t3-code".to_owned(), entry)]));
+            toolbox.offer(toolbox.connect().await);
+            toolbox
+        };
+        let first = thread("a", "echo").await;
+        assert!(search(&first).await.contains("t3-code.echo"));
+        let second = thread("b", "where").await;
+        let listed = search(&second).await;
+        assert!(listed.contains("There are: t3-code.where."), "{listed}");
+        assert!(search(&first).await.contains("t3-code.echo"));
+        let output = call(&first, "t3-code", "echo").await;
+        assert_eq!(output_text(&output), "ran echo");
+        let running = starts(&place.starts());
+        assert_eq!(running.len(), 2, "once in each thread");
+        first.close().await;
+        second.close().await;
+        for pid in running {
+            gone(pid).await;
+        }
+    });
 }
 
 #[test]
@@ -844,7 +865,7 @@ fn a_server_that_listed_nothing_is_asked_again() {
     run(LIMIT, async {
         let place = Place::new();
         let mut entry = stdio_entry(&place.starts());
-        entry["env"][SIGNED_OUT_ENV] = "1".into();
+        entry["env"][LISTED_ENV] = "none".into();
         place.user_file(json!({"files": entry}));
         for count in 1..=2 {
             search(&place.session().await).await;

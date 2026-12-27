@@ -270,8 +270,8 @@ pub const SECRET_ENV: &str = "CIELR_TEST_MCP_SECRET";
 /// What the tool `where` returns next to its working folder.
 pub const GIVEN_ENV: &str = "CIELR_TEST_MCP_GIVEN";
 
-/// Set, `stdio_child` lists no tools.
-pub const SIGNED_OUT_ENV: &str = "CIELR_TEST_MCP_SIGNED_OUT";
+/// Set, `stdio_child` lists only the tool of this name, or none.
+pub const LISTED_ENV: &str = "CIELR_TEST_MCP_LISTED";
 
 /// The entry of an `mcp.json` for the stdio server `stdio_child`, which notes its starts in
 /// `starts`.
@@ -312,10 +312,12 @@ fn stdio_child() {
         let text = |text: &str| serde_json::json!({"content": [{"type": "text", "text": text}]});
         let result = match message["method"].as_str().unwrap() {
             "initialize" => serde_json::json!({"protocolVersion": "2024-11-05"}),
-            "tools/list" if std::env::var_os(SIGNED_OUT_ENV).is_some() => {
-                serde_json::json!({"tools": []})
+            "tools/list" => {
+                let only = std::env::var(LISTED_ENV).ok();
+                let listed =
+                    |tool: &&Value| only.as_ref().is_none_or(|only| tool["name"] == **only);
+                serde_json::json!({"tools": tools.iter().filter(listed).collect::<Vec<_>>()})
             }
-            "tools/list" => serde_json::json!({"tools": tools}),
             "tools/call" => match message["params"]["name"].as_str().unwrap() {
                 "leave_child" => {
                     let sleep = match cfg!(windows) {
