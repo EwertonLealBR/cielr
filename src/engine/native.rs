@@ -1590,6 +1590,7 @@ impl<C: Credentials, S: Sink> Turn<'_, C, S> {
                 dropped: Vec::new(),
             });
         }
+        let api = thread.shared.config.api;
         let mut fit = Fit::Unchecked;
         let mut refusal = None;
         let mut unfinished = 0;
@@ -1600,7 +1601,13 @@ impl<C: Credentials, S: Sink> Turn<'_, C, S> {
             }
             self.stage_exits(None).await?;
             self.take_steering().await?;
-            self.log_effort().await?;
+            let level = self.log_effort().await?;
+            if api == Api::ChatGpt && front.level != level {
+                let Some(new) = on_heap(self.front_again()).await? else {
+                    return Ok(Stop::Cancelled);
+                };
+                front = new;
+            }
             match on_heap(self.make_room(&mut fit, refusal.take())).await? {
                 Room::Send => {}
                 Room::Again(new) => {
@@ -1888,6 +1895,24 @@ impl<C: Credentials, S: Sink> Turn<'_, C, S> {
         Ok(Some((front, environment)))
     }
 
+    /// The front of this turn's next request, from the prefix in the log and the settings that
+    /// `log_effort` logged. `None` when the user interrupted the read.
+    async fn front_again(&self) -> Result<Option<Front>, Failure> {
+        let thread = self.thread;
+        let settings = {
+            let state = thread.state.borrow();
+            let turn = state.turn.as_ref().expect("a running turn has its slot");
+            turn.settings.clone()
+        };
+        let read = self.uninterrupted(thread.read_log(History::read_prefix));
+        let Some(prefix) = read.await.transpose()? else {
+            return Ok(None);
+        };
+        let prefix = prefix.expect("the turn's front came from a prefix");
+        let api = thread.shared.config.api;
+        encode_front(&prefix, &settings, self.sink.efforts(), api).map(Some)
+    }
+
     /// Appends the thread's `prefix` record and the others of its first prompt. Returns its
     /// `LogItem::sum` and the read of the prefix as the log has it, which is what every later turn
     /// sends.
@@ -1919,20 +1944,20 @@ impl<C: Credentials, S: Sink> Turn<'_, C, S> {
     }
 
     /// Appends a `configuration_update` item when the thinking level changed since the log's
-    /// last one. The prefix keeps the first level, so the cached front stays the same.
-    async fn log_effort(&self) -> Result<(), Failure> {
-        let item = {
+    /// last one. Gives the level of the next request.
+    async fn log_effort(&self) -> Result<Option<String>, Failure> {
+        let (level, item) = {
             let state = &mut *self.thread.state.borrow_mut();
             let settings = state.turn_settings();
             let item = state.logged.effort_record(&settings);
             let turn = state.turn.as_mut().expect("a running turn has its slot");
             turn.settings = settings;
-            item
+            (turn.settings.effort.clone(), item)
         };
-        match item {
-            Some(item) => self.append(vec![item], false).await,
-            None => Ok(()),
+        if let Some(item) = item {
+            self.append(vec![item], false).await?;
         }
+        Ok(level)
     }
 
     /// Adds a prompt to the next request's new input, followed by its held blocks and what the

@@ -291,7 +291,7 @@ Done when these offline tests pass, each its own test:
 - A thread made under one registration still uses it after another was made current, and fails with class `auth` once its own is signed out.
 - SSE with CRLF, a split UTF-8 character and a multi-line `data:` decodes.
 - A resume sends a byte-identical system prompt and tool list after `AGENTS.md` changed on disk.
-- A change of thinking level appends a `configuration_update` item and leaves every earlier byte of the request unchanged.
+- With an OpenAI key, a change of thinking level appends a `configuration_update` item and leaves every earlier byte of the request unchanged. The ChatGPT plan refuses the item, so there the level at the top changes.
 - `cielr run --print` with a 100,000 character prompt on stdin prints only the answer. With `--read-only` the model reads a file and cannot write one. A provider failure prints nothing on stdout and exits non-zero.
 - Each limit in "Limits" that this phase can reach.
 

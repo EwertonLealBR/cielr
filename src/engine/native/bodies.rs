@@ -33,6 +33,8 @@ pub(super) const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif
 /// The front of a turn's requests and the cielR tools its prefix offers.
 pub(super) struct Front {
     pub(super) bytes: Vec<u8>,
+    /// The thinking level it was asked for.
+    pub(super) level: Option<String>,
     pub(super) offered: Vec<&'static Tool>,
 }
 
@@ -51,7 +53,8 @@ pub(super) struct Items {
 
 impl Items {
     /// The history's items, which the request reads from the log as it goes out. `read_images` has
-    /// to follow. `takes` says whether the turn's model takes a thinking level.
+    /// to follow. `takes` says whether the turn's model takes a thinking level. The plan refuses the
+    /// item of a changed level, so there the front has it.
     pub(super) fn of(history: &History, api: Api, takes: impl Fn(&str) -> bool) -> Items {
         let mut items = Items {
             list: Vec::with_capacity(history.entries().len()),
@@ -60,7 +63,7 @@ impl Items {
         };
         for entry in history.entries() {
             if let Record::Config(body) = &entry.record {
-                if is_taken_level(body, &takes) {
+                if api != Api::ChatGpt && is_taken_level(body, &takes) {
                     items.list.push(InputItem::Raw(body.clone()));
                 }
                 continue;
@@ -221,8 +224,7 @@ fn blob_item(
 pub(super) struct PrefixBody<'a> {
     #[serde(borrow)]
     pub(super) model: Cow<'a, str>,
-    /// The thread's first thinking level. The request's top-level level stays at it while the
-    /// thread keeps its first model.
+    /// The thread's first thinking level. `encode_front` says when a request has it at the top.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) effort: Option<Cow<'a, str>>,
     /// The session id the thread was made under. A fork in its parent's cwd keeps its parent's
@@ -621,8 +623,9 @@ pub(super) fn prefix_body(
 }
 
 /// Encodes the front of a turn's requests from the thread's `prefix` record and its current
-/// model. While the thread keeps its first model, the top-level thinking level stays the
-/// prefix's first one, or missing if it has none, so a level change keeps the cached front. Another model changes the
+/// model. On route `chatgpt` the current thinking level is at the top. On the others the top-level
+/// one stays the prefix's first one while the thread keeps its first model, or missing if it has
+/// none, so a level change keeps the cached front. Another model changes the
 /// front anyway, and sends the current level, which the new model may need. So does a thread
 /// whose first level the model does not offer: `efforts` holds those it does, `None` when unknown.
 /// A model without levels sends none.
@@ -645,7 +648,11 @@ pub(super) fn encode_front(
         if want.model != body.model {
             return Some(now);
         }
-        let first = body.effort.as_deref()?;
+        let first = match api {
+            Api::ChatGpt if takes_level(efforts, now) => return Some(now),
+            Api::ChatGpt => body.effort.as_deref().unwrap_or(now),
+            Api::OpenAi | Api::Anthropic => body.effort.as_deref()?,
+        };
         Some(if takes_level(efforts, first) {
             first
         } else {
@@ -668,7 +675,11 @@ pub(super) fn encode_front(
             },
         )
     });
-    Ok(Front { bytes, offered })
+    Ok(Front {
+        bytes,
+        level: want.effort.clone(),
+        offered,
+    })
 }
 
 #[cfg(test)]
@@ -736,7 +747,7 @@ mod tests {
     }
 
     /// The items of a request from a history that holds every body in memory.
-    fn from_memory(records: &[Record], blobs: &Path) -> Vec<InputItem> {
+    fn from_memory(records: &[Record], blobs: &Path, api: Api) -> Vec<InputItem> {
         let left_out = (records.iter())
             .filter_map(|record| match record {
                 Record::ImagesLeftOut(names) => Some(names.clone()),
@@ -747,7 +758,7 @@ mod tests {
         let mut items = Vec::new();
         for record in records {
             let body = match record {
-                Record::Config(body) if is_taken_level(body, &takes) => body,
+                Record::Config(body) if api != Api::ChatGpt && is_taken_level(body, &takes) => body,
                 record => match record.item() {
                     Some(body) => body,
                     None => continue,
@@ -769,6 +780,9 @@ mod tests {
     async fn sent(api: Api, items: &[InputItem]) -> [Vec<u8>; 2] {
         let replies = [500, 400].map(|code| Reply::status(code, &[], "{}"));
         let server = FakeServer::start(replies.into()).await;
+        if api != Api::ChatGpt {
+            server.take_key();
+        }
         let timing = Timing {
             backoff: Duration::from_millis(1),
             ..Timing::default()
@@ -797,7 +811,7 @@ mod tests {
         for (entry, record) in history.entries().iter().zip(records) {
             assert_eq!(estimate(&entry.record), estimate(record), "{case}");
         }
-        let expected = sent(api, &from_memory(records, &history.paths().blobs())).await;
+        let expected = sent(api, &from_memory(records, &history.paths().blobs(), api)).await;
         let mut items = Items::of(history, api, takes);
         items.read_images(&history.paths().blobs()).await.unwrap();
         // Not `assert_eq`, which would print both bodies.

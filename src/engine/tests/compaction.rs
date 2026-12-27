@@ -9,7 +9,7 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 
 use super::{
-    CREATED, LIMIT, Scratch, UNREADABLE_SIGN_IN, body, done, engine, engine_over,
+    CREATED, LIMIT, Scratch, UNREADABLE_SIGN_IN, body, done, engine, engine_on, engine_over,
     engine_without_retries, fast, give_up, input, message, new_thread, new_thread_with, open,
     prompt, settings, turn,
 };
@@ -2363,7 +2363,8 @@ fn a_thread_that_began_without_a_level_keeps_its_front_when_it_gets_one() {
     let scratch = Scratch::new();
     run(LIMIT, async {
         let server = FakeServer::start(vec![answer("One.", 100), answer("Two.", 100)]).await;
-        let engine = engine(&scratch, &server);
+        server.take_key();
+        let engine = engine_on(&scratch, server.url(), Api::OpenAi);
         let thread = new_thread_with(&engine, &scratch, None, settings(None)).await;
         assert_eq!(turn(&thread, "one").await.0, Ok(Stop::EndTurn));
         thread.set_effort(Some("high"));
@@ -2408,54 +2409,64 @@ fn a_model_picked_during_a_turn_leaves_the_turn_its_level() {
 
 #[test]
 fn a_thinking_level_the_model_does_not_offer_is_never_sent() {
-    let scratch = Scratch::new();
-    run(LIMIT, async {
-        let server = FakeServer::start(vec![
-            answer("One.", 100),
-            answer("Two.", 100),
-            answer("Three.", 100),
-        ])
-        .await;
-        let engine = engine(&scratch, &server);
-        let thread = new_thread(&engine, &scratch, None).await;
-        let id = thread.id().to_owned();
-        let offering = |levels: &[&str]| Recorder {
-            efforts: Some(levels.iter().map(|&level| level.to_owned()).collect()),
-            ..Recorder::new(272_000)
-        };
-        let sink = offering(&["low", "medium", "max"]);
-        assert_eq!(say(&thread, "first", &sink).await, Ok(Stop::EndTurn));
-        thread.close().await.unwrap();
+    for api in [Api::ChatGpt, Api::OpenAi] {
+        let scratch = Scratch::new();
+        run(LIMIT, async {
+            let server = FakeServer::start(vec![
+                answer("One.", 100),
+                answer("Two.", 100),
+                answer("Three.", 100),
+            ])
+            .await;
+            // The plan takes no level but at the top.
+            let updates_to = |level: &str| match api {
+                Api::ChatGpt => Vec::new(),
+                _ => vec![json!(level)],
+            };
+            if api == Api::OpenAi {
+                server.take_key();
+            }
+            let engine = engine_on(&scratch, server.url(), api);
+            let thread = new_thread(&engine, &scratch, None).await;
+            let id = thread.id().to_owned();
+            let offering = |levels: &[&str]| Recorder {
+                efforts: Some(levels.iter().map(|&level| level.to_owned()).collect()),
+                ..Recorder::new(272_000)
+            };
+            let sink = offering(&["low", "medium", "max"]);
+            assert_eq!(say(&thread, "first", &sink).await, Ok(Stop::EndTurn));
+            thread.close().await.unwrap();
 
-        // The log of a thread that used `ultra`, in its prefix and in a later change to it.
-        let path = log_path(&scratch, &id);
-        let log = fs::read_to_string(&path).unwrap();
-        let mut log = log.replacen(r#""effort":"medium""#, r#""effort":"ultra""#, 1);
-        log.push_str(
+            // The log of a thread that used `ultra`, in its prefix and in a later change to it.
+            let path = log_path(&scratch, &id);
+            let log = fs::read_to_string(&path).unwrap();
+            let mut log = log.replacen(r#""effort":"medium""#, r#""effort":"ultra""#, 1);
+            log.push_str(
             r#"{"seq":99,"config":{"type":"configuration_update","reasoning":{"effort":"ultra"}}}"#,
         );
-        fs::write(&path, format!("{log}\n")).unwrap();
+            fs::write(&path, format!("{log}\n")).unwrap();
 
-        let level = |index| {
-            let body: Value = serde_json::from_slice(&body(&server, index)).unwrap();
-            let input = body["input"].as_array().unwrap().iter();
-            let updates = input.filter(|item| item["type"] == "configuration_update");
-            let updates = updates.map(|item| item["reasoning"]["effort"].clone());
-            (
-                body["reasoning"]["effort"].clone(),
-                updates.collect::<Vec<_>>(),
-            )
-        };
-        let thread = engine.resume(&id, settings(None)).await.unwrap();
-        assert_eq!(say(&thread, "second", &sink).await, Ok(Stop::EndTurn));
-        assert_eq!(level(1), (json!("max"), vec![json!("max")]));
+            let level = |index| {
+                let body: Value = serde_json::from_slice(&body(&server, index)).unwrap();
+                let input = body["input"].as_array().unwrap().iter();
+                let updates = input.filter(|item| item["type"] == "configuration_update");
+                let updates = updates.map(|item| item["reasoning"]["effort"].clone());
+                (
+                    body["reasoning"]["effort"].clone(),
+                    updates.collect::<Vec<_>>(),
+                )
+            };
+            let thread = engine.resume(&id, settings(None)).await.unwrap();
+            assert_eq!(say(&thread, "second", &sink).await, Ok(Stop::EndTurn));
+            assert_eq!(level(1), (json!("max"), updates_to("max")));
 
-        thread.set_model("gpt-small");
-        thread.set_effort(Some("low"));
-        let sink = offering(&["low", "medium"]);
-        assert_eq!(say(&thread, "third", &sink).await, Ok(Stop::EndTurn));
-        assert_eq!(level(2), (json!("low"), vec![json!("low")]));
-    });
+            thread.set_model("gpt-small");
+            thread.set_effort(Some("low"));
+            let sink = offering(&["low", "medium"]);
+            assert_eq!(say(&thread, "third", &sink).await, Ok(Stop::EndTurn));
+            assert_eq!(level(2), (json!("low"), updates_to("low")));
+        });
+    }
 }
 
 pub(super) fn log_path(scratch: &Scratch, thread: &str) -> std::path::PathBuf {

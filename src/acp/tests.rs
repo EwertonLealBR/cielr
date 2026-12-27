@@ -560,7 +560,7 @@ fn a_model_picked_during_a_turn_takes_effect_with_its_level_at_the_next_turn() {
         "requests": [
             {"index": 0, "has": ["\"model\":\"gpt-6-astra\""], "lacks": ["configuration_update"]},
             {"index": 1, "has": ["\"model\":\"gpt-6-astra\"", "\"effort\":\"medium\""], "lacks": ["configuration_update"]},
-            {"index": 2, "has": ["\"model\":\"gpt-6-luna\"", "{\"type\":\"configuration_update\",\"reasoning\":{\"effort\":\"low\"}}"]},
+            {"index": 2, "has": ["\"model\":\"gpt-6-luna\"", "\"effort\":\"low\""], "lacks": ["configuration_update"]},
         ],
     });
     replay_inline(&lines, sidecar);

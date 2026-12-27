@@ -170,7 +170,44 @@ impl Seen {
     }
 }
 
+/// The input items that OpenAI's refusal of another one lists for the ChatGPT plan. The names are
+/// those of the Responses API.
+const PLAN_ITEMS: [&str; 11] = [
+    "message",
+    "item_reference",
+    "additional_tools",
+    "compaction_trigger",
+    "compaction",
+    "reasoning",
+    "web_search_call",
+    "function_call",
+    "function_call_output",
+    "custom_tool_call",
+    "custom_tool_call_output",
+];
+
+/// The plan's answer to a request with an item it does not take, as the live run of 2026-12-27 got it.
+fn plan_refuses(seen: &Seen) -> Option<Reply> {
+    if seen.header("anthropic-version").is_some() {
+        return None;
+    }
+    let body: Value = serde_json::from_slice(&seen.body).ok()?;
+    let is_taken = |item: &Value| {
+        let kind = item["type"].as_str().unwrap_or("message");
+        PLAN_ITEMS.contains(&kind) && item["role"] != "system"
+    };
+    let is_refused = !body["input"].as_array()?.iter().all(is_taken);
+    is_refused.then(|| {
+        let error = json!({"type": "invalid_request_error", "param": "input",
+            "code": "subscription_sharing_unsupported_capability",
+            "message": "User subscription sharing currently supports only some items."});
+        Reply::status(400, &[], &json!({ "error": error }).to_string())
+    })
+}
+
 struct Shared {
+    /// It answers as OpenAI does to a key, not to a ChatGPT plan.
+    takes_key: bool,
     connections: usize,
     answer: Answer,
     seen: Vec<Seen>,
@@ -245,6 +282,7 @@ impl FakeServer {
             .local_addr()
             .expect("a bound listener has an address");
         let shared = Arc::new(Mutex::new(Shared {
+            takes_key: false,
             connections: 0,
             answer,
             seen: Vec::new(),
@@ -284,6 +322,11 @@ impl FakeServer {
         self.shared.lock().expect("no test panicked").first = Some(Box::new(answer));
     }
 
+    /// Takes the input items that OpenAI takes with a key. Without it, those of a ChatGPT plan.
+    pub fn take_key(&self) {
+        self.shared.lock().expect("no test panicked").takes_key = true;
+    }
+
     /// How many connections came so far.
     pub fn connections(&self) -> usize {
         self.shared.lock().expect("no test panicked").connections
@@ -311,13 +354,15 @@ async fn serve(stream: TcpStream, connection: usize, shared: Arc<Mutex<Shared>>)
             };
             shared.seen.push(seen);
             let Shared {
+                takes_key,
                 answer,
                 seen,
                 first,
                 ..
             } = &mut *shared;
             let first = first.as_ref().filter(|_| !head);
-            let reply = first.and_then(|first| first(seen));
+            let refused = (seen.last()).filter(|_| !*takes_key).and_then(plan_refuses);
+            let reply = refused.or_else(|| first.and_then(|first| first(seen)));
             reply.or_else(|| (!head).then(|| answer(&seen[seen.len() - 1])))
         };
         let Some(reply) = reply else {

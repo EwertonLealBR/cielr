@@ -39,6 +39,9 @@ fn conversation(api: Api) -> (Vec<String>, Vec<String>) {
             answer(&[message("A summary.")]),
         ])
         .await;
+        if api == Api::OpenAi {
+            server.take_key();
+        }
         let ciel = ciel().await;
         let engine = engine_on(&scratch, server.url(), api);
         let settings = Settings {
@@ -71,9 +74,16 @@ fn chatgpt_requests_keep_their_bytes() {
 }
 
 #[test]
-fn a_key_sends_the_plans_requests_and_leaves_its_summary_out_of_the_cache() {
+fn a_key_sends_the_plans_requests_but_a_new_level_as_an_item_and_no_summary_to_the_cache() {
     let (sent, plan) = conversation(Api::OpenAi);
-    assert_eq!(sent[..3], plan[..3]);
+    assert_eq!(sent[..2], plan[..2]);
+    let item = r#"{"type":"configuration_update","reasoning":{"effort":"high"}},"#;
+    let prompt =
+        r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"go on"}]}"#;
+    let level = plan[2]
+        .replacen(r#""effort":"high""#, r#""effort":"medium""#, 1)
+        .replace(prompt, &format!("{item}{prompt}"));
+    assert_eq!(sent[2], level);
     let summary = plan[3].replace(
         r#","input":["#,
         r#","prompt_cache_options":{"mode":"explicit"},"input":["#,

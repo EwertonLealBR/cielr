@@ -1028,7 +1028,70 @@ fn a_resume_sends_the_same_prefix_after_agents_md_changed() {
 }
 
 #[test]
-fn a_thinking_level_change_appends_a_configuration_update() {
+fn on_the_plan_every_request_has_the_present_thinking_level_at_the_top() {
+    let scratch = Scratch::new();
+    run(LIMIT, async {
+        let replies = [
+            text_answer("o", "k"),
+            answer(&[call("call_1", "ls", json!({}))]),
+            text_answer("o", "k"),
+            text_answer("SUMMARY", ""),
+            text_answer("o", "k"),
+            text_answer("o", "k"),
+            text_answer("o", "k"),
+            text_answer("o", "k"),
+        ];
+        let server = FakeServer::start(replies.into()).await;
+        let engine = engine(&scratch, &server);
+        let thread = new_thread(&engine, &scratch, None).await;
+        let id = thread.id().to_owned();
+        assert_eq!(turn(&thread, "first").await.0, Ok(Stop::EndTurn));
+        // Between 2 turns, and in the middle of one.
+        thread.set_effort(Some("low"));
+        let listen = Listen::new(|event| {
+            if let Event::ToolRunning { .. } = event {
+                thread.set_effort(Some("high"));
+            }
+        });
+        let ended = thread.turn(prompt(2, "list"), &listen).await;
+        assert_eq!(ended.result, Ok(Stop::EndTurn));
+        // A compaction, and what comes after it.
+        thread.set_effort(Some("low"));
+        let compacted = thread.compact(None, &Listen::new(|_| {})).await;
+        assert_eq!(compacted.result, Ok(Stop::EndTurn));
+        thread.set_effort(Some("high"));
+        assert_eq!(turn(&thread, "third").await.0, Ok(Stop::EndTurn));
+        assert!(kinds(&scratch, &id).contains(&"config"));
+        thread.close().await.unwrap();
+
+        let thread = engine.resume(&id, settings(None)).await.unwrap();
+        assert_eq!(turn(&thread, "fourth").await.0, Ok(Stop::EndTurn));
+        let new = NewThread {
+            id: super::new_id(),
+            cwd: scratch.cwd().to_string_lossy().into_owned(),
+            registration: None,
+            settings: settings(None),
+        };
+        let fork = engine.fork(&id, None, new).await.unwrap();
+        assert_eq!(turn(&fork, "fifth").await.0, Ok(Stop::EndTurn));
+        thread.set_model("gpt-6.3");
+        thread.set_effort(Some("low"));
+        assert_eq!(turn(&thread, "sixth").await.0, Ok(Stop::EndTurn));
+
+        let sent = server.seen();
+        let levels = sent.iter().map(|seen| {
+            let body: Value = serde_json::from_slice(&seen.body).unwrap();
+            body["reasoning"]["effort"].as_str().unwrap().to_owned()
+        });
+        let expected = [
+            "medium", "low", "high", "low", "high", "high", "high", "low",
+        ];
+        assert_eq!(levels.collect::<Vec<_>>(), expected);
+    });
+}
+
+#[test]
+fn with_a_key_a_thinking_level_change_appends_a_configuration_update() {
     let scratch = Scratch::new();
     run(LIMIT, async {
         let server = FakeServer::start(vec![
@@ -1037,7 +1100,8 @@ fn a_thinking_level_change_appends_a_configuration_update() {
             text_answer("e", "f"),
         ])
         .await;
-        let engine = engine(&scratch, &server);
+        server.take_key();
+        let engine = engine_on(&scratch, server.url(), Api::OpenAi);
         let thread = new_thread(&engine, &scratch, None).await;
         assert_eq!(turn(&thread, "first").await.0, Ok(Stop::EndTurn));
         thread.set_effort(Some("high"));

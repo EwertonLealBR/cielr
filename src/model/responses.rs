@@ -149,8 +149,8 @@ impl Serialize for Function<'_> {
 /// What the front of a thread's requests is built from. See `encode_prefix`.
 pub struct Prefix<'a> {
     pub model: &'a str,
-    /// The thread's first thinking level, or `None` for a model without levels. A later change
-    /// is a `configuration_update` item, so this stays as it was.
+    /// The thinking level, or `None` for a model without levels. On the key routes a later change is
+    /// a `configuration_update` item, so this stays the thread's first one.
     pub effort: Option<&'a str>,
     /// The session id on models before GPT-5.6. `None` from 5.6 on, where routing is automatic.
     pub prompt_cache_key: Option<&'a str>,
@@ -253,8 +253,9 @@ pub fn takes_cache_key(model: &str) -> bool {
     (major, minor) < (5, 6)
 }
 
-/// The item that changes the thinking level from where it is appended on. The engine appends
-/// it where the change happened and keeps the prefix's level, so the cached front survives.
+/// The item that changes the thinking level from where it is appended on. The engine logs it where
+/// the change happened. The key routes send it and keep the prefix's level, so the cached front
+/// survives. The ChatGPT plan refuses it.
 pub fn configuration_update(effort: &str) -> Box<RawValue> {
     #[derive(Serialize)]
     struct Update<'a> {
@@ -2191,6 +2192,7 @@ mod tests {
     /// The body a server gets for `request`.
     async fn collect_body(request: &Request<'_>) -> Vec<u8> {
         let server = FakeServer::start(vec![hello()]).await;
+        server.take_key();
         let client = client(server.url(), fast());
         client
             .send(request, |_| {})
