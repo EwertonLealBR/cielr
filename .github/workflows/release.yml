@@ -1,0 +1,34 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The binaries that CI built and tested on main, so nothing is built again.
+      - name: Get the binaries of this commit
+        run: |
+          run="$(gh run list --workflow ci.yml --branch main --commit "$GITHUB_SHA" --status success --json databaseId --jq '.[0].databaseId')"
+          [[ -n "$run" ]] || { echo "::error::No green CI run of $GITHUB_SHA on main"; exit 1; }
+          gh run download "$run" -n cielr -n cielr.exe -D ci
+          mkdir binaries
+          find ci -type f -exec mv -t binaries {} +
+          chmod +x binaries/cielr
+          for binary in binaries/*; do scripts/check-endpoint.sh "$binary"; done
+          [[ "v$(binaries/cielr --version | cut -d ' ' -f 2)" == "$GITHUB_REF_NAME" ]] || { echo "::error::The tag is not the version of the binary"; exit 1; }
+      - run: rustup toolchain install
+      - run: python3 -B scripts/package.py binaries/cielr binaries/cielr.exe archives
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "cielR ${GITHUB_REF_NAME#v}" --generate-notes archives/*

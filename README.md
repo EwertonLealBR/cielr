@@ -11,7 +11,11 @@ A small coding-agent harness in Rust. It runs threads on a ChatGPT or a Claude s
 | `openai` | cielR runs the agent loop itself | An API key, `cielr login openai` |
 | `anthropic` | cielR runs the agent loop itself | An API key, `cielr login anthropic` |
 
-It is an experiment, for the author's own machines. Expect it to change without notice.
+It is an experiment. Expect it to change without notice. It has no telemetry and sends nothing to its author.
+
+## Install
+
+Download the archive for your machine from the [latest release](https://github.com/ashx-j/cielr/releases/latest) and put `cielr` in a folder on your `PATH`, such as `~/.local/bin`. There are builds for Linux and Windows, both for x86-64. The `claude` route also needs [Claude Code](https://code.claude.com/docs/en/setup).
 
 ## Use it in T3 Code
 
@@ -36,5 +40,7 @@ echo "What does this project do?" | cielr run --print --route chatgpt --model <m
 - `AGENTS.md`: how to build and test it on Linux and Windows.
 - `reference/contract.md`: how every command and ACP method behaves.
 - `reference/climb.md`: how a change that should make cielR smaller or faster is judged.
+
+cielR is under the [MIT license](LICENSE). `THIRD_PARTY_NOTICES` names the code it took from others.
 
 Created in [T3 Code](https://t3.codes).

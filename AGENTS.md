@@ -9,6 +9,7 @@ This server has no C compiler. `.cargo/config.toml` sends every link and C compi
 - `agent-build cargo build --release` builds for this server.
 - `agent-build cargo build --release --target x86_64-pc-windows-gnu` builds `cielr.exe`. Every phase keeps it building.
 - `agent-build scripts/release.sh <phase>` builds the static Linux (`x86_64-unknown-linux-musl`) and Windows binaries into `dist/` with `dist/release/manifest.json`. Run it at the end of each phase.
+- A public release is a tag. Raise the version in `Cargo.toml` and `Cargo.lock` in a PR, merge it, wait until CI is green on main, and push `v<version>` for that commit within 7 days, while CI still holds its binaries. `.github/workflows/release.yml` packs them with their licenses (`scripts/package.py`) and publishes the release. Only push a tag when Ash asked for a release.
 - `cargo fmt --check`, `agent-build cargo clippy --all-targets -- -D warnings` and `agent-build cargo test` must pass.
 - The Claude route's tests run the real Claude Code against a fake server, at most 3 processes at once. They use `CIELR_CLAUDE_PATH`, else `~/.local/bin/claude`. `CIELR_SKIP_CLAUDE_TESTS=1` skips them on a machine without it.
 - `MIRIFLAGS=-Zmiri-permissive-provenance agent-build cargo +nightly miri test --bin cielr heap::` checks the unsafe code of `src/heap.rs`, as CI's `miri` job does. It needs `rustup toolchain install nightly -c miri -c rust-src`.
