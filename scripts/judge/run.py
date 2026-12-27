@@ -129,7 +129,9 @@ class Acp:
 
     def initialize(self):
         """Returns the milliseconds from the spawn to the answer."""
-        _, at, _ = self.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+        # Ciel's name. Another client gets other updates and more code.
+        client = {"name": "t3-code", "version": "0.0.0"}
+        _, at, _ = self.call("initialize", {"protocolVersion": 1, "clientInfo": client, "clientCapabilities": {}})
         return (at - self.started) * 1000
 
     def new(self, cwd):
