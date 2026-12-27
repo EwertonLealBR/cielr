@@ -15,7 +15,19 @@ It is an experiment. Expect it to change without notice. It has no telemetry and
 
 ## Install
 
-Download the archive for your machine from the [latest release](https://github.com/ashx-j/cielr/releases/latest) and put `cielr` in a folder on your `PATH`, such as `~/.local/bin`. There are builds for Linux and Windows, both for x86-64. The `claude` route also needs [Claude Code](https://code.claude.com/docs/en/setup).
+On Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ashx-j/cielr/main/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/ashx-j/cielr/main/install.ps1 | iex
+```
+
+It puts cielR in `~/.local/bin`, or in the folder that `CIELR_INSTALL_DIR` names. Run it again to update. Both need an x86-64 machine. The `claude` route also needs [Claude Code](https://code.claude.com/docs/en/setup).
 
 ## Use it in T3 Code
 
