@@ -653,7 +653,7 @@ fn a_refresh_ends_at_its_deadline() {
                 &ClaudeEnv::default(),
                 &sources,
                 Duration::from_millis(300),
-                true,
+                super::Cause::Asked,
             );
             (result, started.elapsed())
         })
@@ -700,7 +700,8 @@ fn a_refresh_that_ends_at_its_deadline_saves_a_token_on_its_way() {
     };
     let within = Duration::from_millis(400);
     let claude = ClaudeEnv::default();
-    let result = super::refresh_within(&home, Route::ChatGpt, &claude, &sources, within, true);
+    let cause = super::Cause::Asked;
+    let result = super::refresh_within(&home, Route::ChatGpt, &claude, &sources, within, cause);
     assert!(result.unwrap_err().contains("did not finish within"));
     let file = Store::new(&home).read().unwrap().chatgpt.unwrap();
     let tokens = file.registrations[0].tokens.clone().unwrap();

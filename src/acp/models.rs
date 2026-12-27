@@ -37,8 +37,8 @@ impl Models {
     }
 
     /// The models of the native `route` as its provider lists them now, which the cache then holds.
-    /// Fails with class `auth` when the route is signed out, and on route `claude`, whose refresh would
-    /// start Claude Code.
+    /// A signed-out route gives those the cache already held, and without any fails with class
+    /// `auth`. Route `claude` always fails, because its refresh would start Claude Code.
     pub async fn fetch(
         home: &Path,
         route: Route,
@@ -163,7 +163,6 @@ mod tests {
             );
 
             sign_in(&home, PLAN_USE);
-            // The cache still says that the route is signed out.
             let unreachable = fetch(offline_sources()).await.unwrap_err();
             assert_eq!(unreachable.class, ErrorClass::Internal);
             let server = FakeServer::start(vec![models_answer(vec![listed("gpt-6-luna")])]).await;
@@ -187,5 +186,36 @@ mod tests {
             std::fs::write(&path, cache.to_string()).unwrap();
             assert_eq!(read(), (vec!["gpt-6-luna".to_owned()], due), "{field}");
         }
+    }
+
+    #[test]
+    fn a_process_without_the_key_leaves_the_cache_of_one_that_has_it() {
+        let scratch = Scratch::new();
+        let home = scratch.path("home");
+        let path = home.join("status/openai.json");
+        let cache = json!({"format": 1, "version": crate::identity::VERSION, "route": "openai",
+            "claude": {}, "builtAtMs": 1, "state": "ready", "detail": "", "checkedAt": "",
+            "models": [ModelInfo::unlisted("gpt-6-luna")]});
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        run(Duration::from_secs(10), async {
+            for (version, models) in [(crate::identity::VERSION, Some(1)), ("0.0.0", None)] {
+                let mut cache = cache.clone();
+                cache["version"] = json!(version);
+                let written = cache.to_string();
+                std::fs::write(&path, &written).unwrap();
+                let sources = offline_sources();
+                let fetched = Models::fetch(&home, Route::OpenAi, &sources, None).await;
+                assert_eq!(
+                    fetched.ok().map(|models| models.0.len()),
+                    models,
+                    "{version}"
+                );
+                assert_eq!(
+                    std::fs::read_to_string(&path).unwrap(),
+                    written,
+                    "{version}"
+                );
+            }
+        });
     }
 }

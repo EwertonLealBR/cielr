@@ -64,9 +64,8 @@ pub enum ClientRequest {
 }
 
 impl ClientRequest {
-    /// Reads a request's params by its method. `Ok(None)` is a method cielR does not implement,
-    /// such as `session/load`, which gets `RpcError::MethodNotFound`. An `Err` gets
-    /// `RpcError::InvalidParams`.
+    /// Reads a request's params by its method. `Ok(None)` is a method cielR does not implement, which
+    /// gets `RpcError::MethodNotFound`. An `Err` gets `RpcError::InvalidParams`.
     pub fn parse(method: &str, params: &RawValue) -> serde_json::Result<Option<Self>> {
         // A function for each request, so a thread holds only the parsers of those it gets.
         #[inline(never)]

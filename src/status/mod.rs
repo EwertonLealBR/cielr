@@ -9,7 +9,8 @@
 //!   60 s limit. Each route's builder fills it: `chatgpt::build` reads the sign-in and the model
 //!   list, `key::build` does the same for a key route, and `claude::build` asks Claude Code.
 //! - `refresh_changed` does the same after a sign-in or sign-out, and never reuses a cache.
-//! - `refresh_serving` does the same in a process that serves the route.
+//! - `refresh_serving` does the same in a process that serves the route, and writes only a `ready`
+//!   cache.
 //! - `update` changes the cache from a running thread on the Claude route.
 //! - `read` and `Cache::model` are how the engine finds a model's effort levels, context
 //!   window and image input. `read_any_version` also takes a cache another version built.
@@ -370,7 +371,7 @@ pub fn refresh(
     sources: &Sources,
 ) -> Result<Cache, String> {
     let within = limits::STATUS_REFRESH_DEADLINE;
-    refresh_within(home, route, claude, sources, within, true)
+    refresh_within(home, route, claude, sources, within, Cause::Asked)
 }
 
 /// `refresh` right after the sign-in of `route` changed. It never reuses the cache of a refresh it
@@ -382,17 +383,28 @@ pub fn refresh_changed(
     sources: &Sources,
 ) -> Result<Cache, String> {
     let within = limits::STATUS_REFRESH_DEADLINE;
-    refresh_within(home, route, claude, sources, within, false)
+    refresh_within(home, route, claude, sources, within, Cause::Changed)
 }
 
-/// `refresh`, ending after `within`. With `reuse` it takes the cache of a refresh it waited for.
+/// Why a refresh runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cause {
+    /// Someone wants to know the route's state.
+    Asked,
+    /// The sign-in changed.
+    Changed,
+    /// A thread needs the route's models.
+    Serving,
+}
+
+/// `refresh`, ending after `within`.
 fn refresh_within(
     home: &Path,
     route: Route,
     claude: &ClaudeEnv,
     sources: &Sources,
     within: Duration,
-    reuse: bool,
+    cause: Cause,
 ) -> Result<Cache, String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -401,7 +413,7 @@ fn refresh_within(
         .map_err(unusable)?;
     runtime.block_on(async {
         let sign_in = OnceCell::new();
-        let refreshed = refresh_with(home, route, claude, sources, &sign_in, within, reuse).await;
+        let refreshed = refresh_with(home, route, claude, sources, &sign_in, within, cause).await;
         // The provider may have replaced the token of the request that the deadline cut.
         if let Some(chatgpt) = sign_in.get() {
             let saved = chatgpt.finish_refreshes();
@@ -413,7 +425,8 @@ fn refresh_within(
 
 /// `refresh` in a process that serves the native route `route`, on its runtime and within
 /// `MODELS_REFRESH_DEADLINE`. `chatgpt` is the process's sign-in, which awaits a token refresh at
-/// the exit.
+/// the exit. Only a `ready` cache reaches the disk: a key can come from the environment, which another
+/// client's process may lack.
 pub async fn refresh_serving(
     home: &Path,
     route: Route,
@@ -422,7 +435,8 @@ pub async fn refresh_serving(
 ) -> Result<Cache, String> {
     let (claude, within) = (ClaudeEnv::default(), limits::MODELS_REFRESH_DEADLINE);
     let sign_in = chatgpt.cloned().map_or_else(OnceCell::new, OnceCell::from);
-    refresh_with(home, route, &claude, sources, &sign_in, within, true).await
+    let cause = Cause::Serving;
+    refresh_with(home, route, &claude, sources, &sign_in, within, cause).await
 }
 
 fn unusable(error: io::Error) -> String {
@@ -437,7 +451,7 @@ async fn refresh_with(
     sources: &Sources,
     sign_in: &OnceCell<ChatGpt>,
     within: Duration,
-    reuse: bool,
+    cause: Cause,
 ) -> Result<Cache, String> {
     let started = now_ms();
     let deadline = tokio::time::Instant::now() + within;
@@ -474,7 +488,7 @@ async fn refresh_with(
     };
     if let Some(cache) = previous
         .as_ref()
-        .filter(|c| reuse && waited && c.built_at_ms >= started)
+        .filter(|c| cause != Cause::Changed && waited && c.built_at_ms >= started)
     {
         return Ok(cache.clone());
     }
@@ -485,7 +499,11 @@ async fn refresh_with(
     let (home, claude) = (home.to_owned(), claude.clone());
     blocking(move || {
         let _lock = lock;
-        store(&home, route, &claude, built, previous, now_ms())
+        let cache = cache_of(route, &claude, built, previous, now_ms());
+        if cause != Cause::Serving || cache.state == State::Ready {
+            write(&home, route, &cache)?;
+        }
+        Ok(cache)
     })
     .await
     .map_err(unusable)
@@ -512,7 +530,8 @@ fn update(
     let previous = read(home, route, claude);
     if let Some(built) = change(previous.as_ref()) {
         let built_at_ms = previous.as_ref().map_or(0, |cache| cache.built_at_ms);
-        let _ = store(home, route, claude, built, previous, built_at_ms);
+        let cache = cache_of(route, claude, built, previous, built_at_ms);
+        let _ = write(home, route, &cache);
     }
 }
 
@@ -527,19 +546,18 @@ fn lock_file(home: &Path, route: Route) -> io::Result<fs::File> {
         .open(dir.join(format!("{}.lock", route.id())))
 }
 
-/// Writes what a builder found as the cache of `route`, whose lock the caller holds.
-fn store(
-    home: &Path,
+/// The cache of `route` with what a builder found, and with what it left out from `previous`.
+fn cache_of(
     route: Route,
     claude: &ClaudeEnv,
     built: Built,
     previous: Option<Cache>,
     built_at_ms: u64,
-) -> io::Result<Cache> {
+) -> Cache {
     let (models, usage_limits) = previous
         .map(|previous| (previous.models, previous.usage_limits))
         .unwrap_or_default();
-    let cache = Cache {
+    Cache {
         format: FORMAT,
         version: identity::VERSION.to_owned(),
         route: route.id().to_owned(),
@@ -552,9 +570,7 @@ fn store(
         checked_at: now_iso(),
         models: built.models.unwrap_or(models),
         usage_limits: built.usage_limits.or(usage_limits),
-    };
-    write(home, route, &cache)?;
-    Ok(cache)
+    }
 }
 
 /// Asks `route`'s provider for its state. Each route that is built has its own builder here.
